@@ -20,7 +20,7 @@ o cliente entre invocações mornas do serverless.
    nenhuma chamada externa.
 3. Guardrails (`lib/ai-guardrails.cjs`): limite por org (10/min, 200/dia), sanitização, **redação de
    PII** na pergunta (CPF, CNPJ, e-mail, telefone, placa, RG), bloqueio de injeção de prompt (422).
-4. A pergunta redigida vira embedding na Voyage (`voyage-3`, padrão; `KAC_VECTOR_MODEL` muda o modelo).
+4. A pergunta redigida vira embedding na Voyage (`voyage-3.5`, padrão; `KAC_VECTOR_MODEL` muda o modelo).
 5. Busca no Atlas (`$vectorSearch`, índice `vector_index`, coleção `kac_visit_embeddings`) com
    pré-filtro `organization_id` + `$match` de defesa: nenhuma empresa vê visitas de outra.
 6. Resposta: só campos operacionais (`id, modulo, data, hora, status, score`), projetados por
@@ -63,13 +63,13 @@ Rode com `--dry-run` primeiro para ver o volume. Custo aproximado: ~1 token por 
 | `KAC_VECTOR` | Preview (quando for testar) | `on` liga; ausente = desligado |
 | `MONGODB_URI` | Preview | Connection string do Atlas (`mongodb+srv://usuario:senha@cluster0.mongodb.net/kac`); o driver conecta com ela e o banco vem do path (padrão `kac`) |
 | `VOYAGE_API_KEY` | Preview | Chave da Voyage AI; segredo, nunca no front nem em logs |
-| `KAC_VECTOR_MODEL` | opcional | padrão `voyage-3` |
+| `KAC_VECTOR_MODEL` | opcional | padrão `voyage-3.5` |
 | `KAC_VECTOR_ORGS` | opcional | UUIDs separados por vírgula; vazio = todas as empresas |
 
 ## O que falta para ligar (fora do código)
 
 1. No Atlas: criar a coleção `kac_visit_embeddings` no banco `kac` (vazia, se ainda não existir)
-   e o índice vetorial `vector_index` nela (campo `embedding`, 1024 dimensões para `voyage-3`,
+   e o índice vetorial `vector_index` nela (campo `embedding`, 1024 dimensões para `voyage-3.5`,
    similaridade `cosine`). Sem o índice, o `$vectorSearch` falha e a rota devolve 503.
 2. No Atlas: criar um Database User (Database Access) com acesso de leitura/escrita ao banco
    `kac` e montar a `MONGODB_URI` com usuário e senha desse usuário (nunca a senha da conta).
