@@ -1,0 +1,58 @@
+// Backfill das embeddings das visitas históricas para a busca vetorial (MongoDB Atlas + Voyage AI).
+// Uso (servidor/CI apenas — nunca no navegador):
+//   SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... MONGODB_URI=mongodb+srv://usuario:senha@cluster0.mongodb.net/kac \
+//   VOYAGE_API_KEY=... KAC_VECTOR=on node scripts/backfill-embeddings.mjs [--dry-run] [--limit N] [--org <uuid>]
+// O que é indexado é só o texto operacional (módulo/data/hora/status) — ver lib/vector-store.cjs.
+// Nunca imprime segredos nem dados pessoais: só contagens e o resumo final.
+// Custo: ~1 token por visita em média no Voyage; rode com --dry-run primeiro para ver o volume.
+// Teto diário padrão: 1000 visitas (KAC_VECTOR_BACKFILL_DAILY_CAP).
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const VEC = require('../lib/vector-store.cjs');
+const VOY = require('../lib/voyage.cjs');
+const MONGO = require('../lib/mongo.cjs');
+
+const args = process.argv.slice(2);
+const dryRun = args.includes('--dry-run');
+const limitIdx = args.indexOf('--limit');
+const orgIdx = args.indexOf('--org');
+const limit = limitIdx >= 0 ? Number(args[limitIdx + 1]) : Infinity;
+const orgFilter = orgIdx >= 0 ? String(args[orgIdx + 1]) : null;
+const cap = Math.min(Number(process.env.KAC_VECTOR_BACKFILL_DAILY_CAP || 1000) || 1000, 10000);
+
+const url = String(process.env.SUPABASE_URL || '').replace(/\/$/, '');
+const key = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '');
+if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(url) || !key) { console.error('config ausente: SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY'); process.exit(2); }
+if (String(process.env.KAC_VECTOR || '').toLowerCase() !== 'on') { console.error('KAC_VECTOR não está on'); process.exit(2); }
+if (!MONGO.enabled() || !VOY.enabled()) { console.error('config ausente: MONGODB_URI/VOYAGE_API_KEY'); process.exit(2); }
+
+const H = { apikey: key, Authorization: 'Bearer ' + key };
+const PAGE = 100; // lote de embeddings por chamada à Voyage (limite do plano: 128 textos)
+const SELECT = 'id,organization_id,modulo,data,hora,status,dia';
+let done = 0, errors = 0;
+for (let from = 0; done + errors < Math.min(limit, cap); from += PAGE) {
+  const q = new URL(`${url}/rest/v1/komodo_acessos`);
+  q.searchParams.set('select', SELECT);
+  q.searchParams.set('order', 'data.asc,hora.asc');
+  if (orgFilter) q.searchParams.set('organization_id', 'eq.' + orgFilter);
+  const r = await fetch(q, { headers: { ...H, Accept: 'application/json', 'Range-Unit': 'items', Range: `${from}-${from + PAGE - 1}`, Prefer: 'count=exact' } });
+  if (!r.ok) { console.error(`falha ao ler komodo_acessos: HTTP ${r.status}`); process.exit(4); }
+  const page = await r.json();
+  const total = Number((r.headers.get('content-range') || '').split('/')[1]);
+  const batch = page.slice(0, Math.min(limit, cap) - done - errors);
+  if (!batch.length) break;
+  if (dryRun) { done += batch.length; console.log(`dry-run: ${batch.length} visitas (acumulado ${done})`); }
+  else {
+    try {
+      const { embeddings } = await VOY.embed(batch.map((v) => VEC.indexableText(v)), { inputType: 'document' });
+      for (let i = 0; i < batch.length; i++) {
+        const doc = VEC.buildVisitDocument(batch[i], embeddings[i]);
+        await MONGO.updateOne({ organization_id: doc.organization_id, visit_id: doc.visit_id }, { $set: doc });
+        done++;
+      }
+    } catch (e) { errors += batch.length; console.error('falha no lote:', String(e && e.message || '').replace(/[^A-Z_]/g, '').slice(0, 30)); }
+  }
+  if (page.length < PAGE || (Number.isFinite(total) && from + page.length >= total)) break;
+}
+await MONGO.closeClient(); // o driver mantém sockets abertos; sem fechar, o processo não termina
+console.log(`backfill ${dryRun ? '(dry-run) ' : ''}concluído: ${done} visitas indexadas, ${errors} com erro${done + errors >= cap ? ' (teto diário atingido)' : ''}.`);
