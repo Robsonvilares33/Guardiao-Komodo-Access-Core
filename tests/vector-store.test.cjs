@@ -115,17 +115,17 @@ test('mongo: cliente é reutilizado entre chamadas (cache por processo)', async 
 // --- lib/voyage.cjs ----------------------------------------------------------
 test('voyage.embed: POST com modelo, input e input_type; 429 mapeado; sem chave → 503', async () => {
   const calls = [];
-  const fetchImpl = async (url, opts) => { calls.push({ url, opts }); return okRes({ data: [{ embedding: EMB }], model: 'voyage-3', usage: { total_tokens: 7 } }); };
+  const fetchImpl = async (url, opts) => { calls.push({ url, opts }); return okRes({ data: [{ embedding: EMB }], model: 'voyage-3.5', usage: { total_tokens: 7 } }); };
   const out = await VOY.embed(['quem veio ontem?'], { env: ENV_ON, fetchImpl, inputType: 'document' });
   assert.deepEqual(out.embeddings, [EMB]);
   assert.equal(out.tokens, 7);
-  assert.equal(calls[0].url, 'https://api.voyageai.com/v1/embeddings');
+  assert.equal(calls[0].url, 'https://ai.mongodb.com/v1/embeddings');
   assert.equal(calls[0].opts.headers.Authorization, 'Bearer ' + ENV_ON.VOYAGE_API_KEY);
   const body = JSON.parse(calls[0].opts.body);
-  assert.equal(body.model, 'voyage-3');
+  assert.equal(body.model, 'voyage-3.5');
   assert.equal(body.input_type, 'document');
-  assert.equal(VOY.model({ ...ENV_ON, KAC_VECTOR_MODEL: 'voyage-3-lite' }), 'voyage-3-lite');
-  assert.equal(VOY.model({ ...ENV_ON, KAC_VECTOR_MODEL: 'modelo-inexistente' }), 'voyage-3');
+  assert.equal(VOY.model({ ...ENV_ON, KAC_VECTOR_MODEL: 'voyage-3.5-lite' }), 'voyage-3.5-lite');
+  assert.equal(VOY.model({ ...ENV_ON, KAC_VECTOR_MODEL: 'modelo-inexistente' }), 'voyage-3.5');
   await assert.rejects(VOY.embed(['x'], { env: ENV_ON, fetchImpl: async () => errRes(429) }), (e) => e.status === 429 && e.message === 'VECTOR_RATE_LIMITED');
   await assert.rejects(VOY.embed(['x'], { env: ENV_ON, fetchImpl: async () => errRes(500) }), (e) => e.status === 500 && e.message === 'VECTOR_PROVIDER_ERROR');
   await assert.rejects(VOY.embed(['x'], { env: {}, fetchImpl }), (e) => e.status === 503);
@@ -147,7 +147,7 @@ test('vector-store.buildVisitDocument: documento sem PII e sem campos fora do co
   assert.deepEqual(doc.embedding, EMB);
   assert.equal(doc.nome, undefined);
   assert.equal(doc.placa, undefined);
-  assert.equal(doc.model, 'voyage-3');
+  assert.equal(doc.model, 'voyage-3.5');
 });
 test('vector-store.orgAllowed: lista vazia = todas; lista = só as listadas', () => {
   assert.equal(VEC.orgAllowed(ORG_A, ENV_ON), true);
@@ -159,7 +159,7 @@ test('vector-store.upsertVisitEmbedding: embedding como documento + upsert com f
   const fetchCalls = [];
   const fetchImpl = async (url, opts) => {
     fetchCalls.push({ url, opts });
-    return okRes({ data: [{ embedding: EMB }], model: 'voyage-3', usage: { total_tokens: 3 } });
+    return okRes({ data: [{ embedding: EMB }], model: 'voyage-3.5', usage: { total_tokens: 3 } });
   };
   const col = makeFakeCollection();
   const client = makeFakeClient(col);
@@ -244,10 +244,10 @@ const T = {
 function res(s, b) { return { ok: s < 300, status: s, text: async () => (b == null ? '' : JSON.stringify(b)), json: async () => b }; }
 global.fetch = async (url, o = {}) => {
   const u = new URL(url), t = u.pathname.split('/').pop(), m = o.method || 'GET';
-  if (u.origin === 'https://api.voyageai.com') {
+  if (u.origin === 'https://ai.mongodb.com') {
     const body = JSON.parse(o.body);
-    assert.equal(body.model, 'voyage-3');
-    return res(200, { data: [{ embedding: EMB }], model: 'voyage-3', usage: { total_tokens: 7 } });
+    assert.equal(body.model, 'voyage-3.5');
+    return res(200, { data: [{ embedding: EMB }], model: 'voyage-3.5', usage: { total_tokens: 7 } });
   }
   if (u.pathname.endsWith('/rpc/kac_rate_hit')) return res(200, true);
   const rows = T[t]; if (!rows) return res(404, {});
