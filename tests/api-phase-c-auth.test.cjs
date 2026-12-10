@@ -26,7 +26,7 @@ global.fetch=async(url,o={})=>{const u=new URL(url),t=u.pathname.split('/').pop(
   const sel=rows.filter(r=>[...u.searchParams].every(([k,v])=>['select','order','limit','and'].includes(k)||(v==='is.null'?r[k]==null:!v.startsWith('eq.')||String(r[k])===v.slice(3))));
   if(m==='PATCH'){sel.forEach(r=>Object.assign(r,body));return res(200,sel);}if(m==='DELETE'){sel.forEach(r=>rows.splice(rows.indexOf(r),1));return res(204,null);}return res(200,sel);};
 test.after(()=>{global.fetch=originalFetch;delete process.env.SUPABASE_URL;delete process.env.SUPABASE_SERVICE_ROLE_KEY;delete process.env.KAC_SUPABASE_AUTH;});
-function call(route,{method='GET',body={},bearer,cookie,query={}}={}){const r={statusCode:0,headers:{},setHeader(k,v){this.headers[k]=v;},end(v){this.body=v;}};const headers={};if(bearer)headers.authorization='Bearer '+bearer;if(cookie)headers.cookie='kac_session='+'C'.repeat(43);return Promise.resolve(handler({method,query:{route:route.split('/'),...query},body,headers},r)).then(()=>({status:r.statusCode,body:r.body?JSON.parse(r.body):null}));}
+function call(route,{method='GET',body={},bearer,cookie,query={}}={}){const r={statusCode:0,headers:{},setHeader(k,v){this.headers[k]=v;},end(v){this.body=v;}};const headers={host:'mock.local',origin:'https://mock.local'};if(bearer)headers.authorization='Bearer '+bearer;if(cookie)headers.cookie='kac_session='+'C'.repeat(43);return Promise.resolve(handler({method,query:{route:route.split('/'),...query},body,headers},r)).then(()=>({status:r.statusCode,body:r.body?JSON.parse(r.body):null}));}
 const OFF=()=>{delete process.env.KAC_SUPABASE_AUTH;},ON=()=>{process.env.KAC_SUPABASE_AUTH='on';};
 
 test('flag padrão = desligado',()=>{OFF();assert.equal(SA.enabled(),false);assert.equal(SA.enabled({KAC_SUPABASE_AUTH:'true'}),false);});
@@ -38,12 +38,16 @@ test('flag ON: IDOR via Supabase — B não apaga/altera visita de A',async()=>{
 test('flag ON: e-mail não verificado → 401',async()=>{ON();assert.equal((await call('visitantes/empresarial',{bearer:jwt('33333333-3333-4333-8333-333333333333')})).status,401);});
 test('flag ON: token rejeitado pelo GoTrue → 401; sub ≠ usuário do GoTrue → 401',async()=>{ON();assert.equal((await call('visitantes/empresarial',{bearer:jwt('00000000-0000-4000-8000-00000000dead')})).status,401);assert.equal((await call('visitantes/empresarial',{bearer:jwt('55555555-5555-4555-8555-555555555555')})).status,401);});
 test('flag ON: identidade sem usuário local vinculado → 401',async()=>{ON();assert.equal((await call('visitantes/empresarial',{bearer:jwt('44444444-4444-4444-8444-444444444444')})).status,401);});
-test('vincular conta: exige cookie atual + Supabase com MESMO e-mail; admin mantém senha',async()=>{ON();
+test('vincular conta: exige cookie atual + Supabase com MESMO e-mail; vínculo revoga a sessão de senha (A1)',async()=>{ON();
   assert.equal((await call('auth/supabase/link',{method:'POST',bearer:jwt('11111111-1111-4111-8111-111111111111')})).status,401,'sem cookie');
   assert.equal((await call('auth/supabase/link',{method:'POST',cookie:true,bearer:jwt('22222222-2222-4222-8222-222222222222')})).status,403,'e-mail diferente');
   const r=await call('auth/supabase/link',{method:'POST',cookie:true,bearer:jwt('11111111-1111-4111-8111-111111111111')});assert.equal(r.status,200);assert.equal(T.komodo_tbl_usuarios[0].auth_user_id,'11111111-1111-4111-8111-111111111111');
-  assert.equal((await call('auth/supabase/link',{method:'POST',cookie:true,bearer:jwt('11111111-1111-4111-8111-111111111111')})).status,409,'não revincula');
-  assert.equal((await call('visitantes/empresarial',{cookie:true})).status,200,'login por cookie continua (sem lockout)');});
+  assert.equal(T.komodo_web_sessions.filter(x=>x.user_id==='uA').length,0,'vínculo revoga as sessões de senha');
+  assert.equal((await call('auth/supabase/link',{method:'POST',cookie:true,bearer:jwt('11111111-1111-4111-8111-111111111111')})).status,401,'sessão revogada: novo login é obrigatório');
+  assert.equal((await call('visitantes/empresarial',{cookie:true})).status,401,'sessão de senha não vale mais após o vínculo');
+  // Higiene do fixture: restaura a sessão fixa para os testes seguintes deste arquivo (que rodam
+  // com a flag OFF e reutilizam o cookie 'C'); o vínculo em si continua valendo (auth_user_id).
+  T.komodo_web_sessions.push({token_hash:crypto.createHash('sha256').update('C'.repeat(43)).digest('hex'),user_id:'uA',expires_at:'2099-01-01',aal:'aal1'});});
 test('MFA: admin via Supabase com aal1 → 403 mfa_required; com aal2 → 200',async()=>{ON();const r1=await call('visitantes/empresarial',{bearer:jwt('11111111-1111-4111-8111-111111111111')});assert.equal(r1.status,403);assert.equal(r1.body.code,'mfa_required');
   const r2=await call('visitantes/empresarial',{bearer:jwt('11111111-1111-4111-8111-111111111111','aal2')});assert.equal(r2.status,200);assert.deepEqual(r2.body.data.map(x=>x.id),['va']);});
 test('MFA: admin aal1 não cria convite',async()=>{ON();assert.equal((await call('convites',{method:'POST',body:{email:'x@example.com',role:'viewer'},bearer:jwt('11111111-1111-4111-8111-111111111111')})).status,403);});

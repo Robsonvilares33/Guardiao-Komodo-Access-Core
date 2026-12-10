@@ -14,7 +14,7 @@ global.fetch=async(url,o={})=>{const u=new URL(url),t=u.pathname.split('/').pop(
   if(m==='POST'){rows.push(...JSON.parse(o.body));return res(201,null);}
   return res(200,rows.filter(r=>r.modulo===u.searchParams.get('modulo').slice(3)&&match(r,u.searchParams)).sort((a,b)=>(a.data||'').localeCompare(b.data||'')));};
 test.after(()=>{global.fetch=originalFetch;delete process.env.SUPABASE_URL;delete process.env.SUPABASE_SERVICE_ROLE_KEY;});
-function call(route,method='GET',body={},query={}){const r={statusCode:0,headers:{},setHeader(k,v){this.headers[k]=v;},end(v){this.body=v;}};return Promise.resolve(handler({method,query:{route:route.split('/'),...query},body,headers:{cookie:'kac_session='+token}},r)).then(()=>({status:r.statusCode,body:r.body?JSON.parse(r.body):null}));}
+function call(route,method='GET',body={},query={}){const r={statusCode:0,headers:{},setHeader(k,v){this.headers[k]=v;},end(v){this.body=v;}};return Promise.resolve(handler({method,query:{route:route.split('/'),...query},body,headers:{cookie:'kac_session='+token,host:'mock.local',origin:'https://mock.local'}},r)).then(()=>({status:r.statusCode,body:r.body?JSON.parse(r.body):null}));}
 const add=(id,data,dia)=>call('visitantes','POST',{id,modulo:'empresarial',dia:dia||KD.weekdayKeyOfISO(data),hora:'10:00',nome:'Agenda '+id,data});
 test.before(async()=>{await add('hoje','2026-10-13');await add('fut','2026-10-16');await add('pass','2026-10-06');await add('prox_ter','2026-10-20');rows.push({id:'legado',modulo:'empresarial',dia:'ter',hora:'08:00',nome:'Legado',data:null});});
 

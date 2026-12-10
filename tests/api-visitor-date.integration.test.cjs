@@ -15,7 +15,7 @@ global.fetch=async(url,opts={})=>{const u=new URL(url);urls.push(decodeURICompon
   if(t==='komodo_acessos'){if(method==='POST'){visitors.push(...JSON.parse(opts.body));return res(201,null);}
     return res(200,visitors.filter(r=>r.modulo===(u.searchParams.get('modulo')||'').slice(3)&&dayFilter(r,u.searchParams)));}
   return res(404,{});};
-function invoke(route,method='GET',body={},query={}){const r={statusCode:0,headers:{},setHeader(k,v){this.headers[k]=v;},end(v){this.body=v;}};return Promise.resolve(handler({method,query:{route:route.split('/'),...query},body,headers:{cookie:'kac_session='+token,'x-forwarded-proto':'https'}},r)).then(()=>({status:r.statusCode,body:r.body?JSON.parse(r.body):null}));}
+function invoke(route,method='GET',body={},query={}){const r={statusCode:0,headers:{},setHeader(k,v){this.headers[k]=v;},end(v){this.body=v;}};return Promise.resolve(handler({method,query:{route:route.split('/'),...query},body,headers:{cookie:'kac_session='+token,host:'mock.local',origin:'https://mock.local','x-forwarded-proto':'https'}},r)).then(()=>({status:r.statusCode,body:r.body?JSON.parse(r.body):null}));}
 test.after(()=>{global.fetch=originalFetch;delete process.env.SUPABASE_URL;delete process.env.SUPABASE_SERVICE_ROLE_KEY;});
 const base={modulo:'empresarial',dia:'ter',hora:'09:00',nome:'Teste Data'};
 test('POST grava data explícita quando confere com o dia da semana',async()=>{const r=await invoke('visitantes','POST',{...base,id:'a1',data:'2026-10-13'});assert.equal(r.status,201);assert.equal(visitors.at(-1).data,'2026-10-13');});

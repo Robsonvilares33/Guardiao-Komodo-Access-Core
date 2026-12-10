@@ -15,8 +15,8 @@ test('authenticated operator can create and list visitors but cannot delete',asy
   const login=await invoke('auth/login','POST',{email:'op@example.com',password:'Test-password-123'},{'x-forwarded-for':'192.0.2.2','x-forwarded-proto':'https'});
   assert.equal(login.status,200);const cookie=login.headers['Set-Cookie'].split(';')[0];
   const record={id:'visit-test-1',modulo:'residencial',dia:'seg',hora:'10:30',nome:'Visitante Teste',unidade:'A-101',tipo:'visita',placa:'ABC1234',acompanhantes:'',placaAcompanhante:'',historico:'',alerta:0,status:0};
-  const created=await invoke('visitantes','POST',record,{cookie,'x-forwarded-proto':'https'});assert.equal(created.status,201);
-  const listed=await invoke('visitantes/residencial','GET',{}, {cookie,'x-forwarded-proto':'https'});assert.equal(listed.status,200);assert.equal(listed.body.data.length,1);assert.equal(listed.body.data[0].nome,'Visitante Teste');
-  const deleted=await invoke('visitantes/visit-test-1','DELETE',{}, {cookie,'x-forwarded-proto':'https'});assert.equal(deleted.status,403);assert.equal(tables.komodo_acessos.length,1);
+  const created=await invoke('visitantes','POST',record,{cookie,host:'mock.local',origin:'https://mock.local','x-forwarded-proto':'https'});assert.equal(created.status,201);
+  const listed=await invoke('visitantes/residencial','GET',{}, {cookie,host:'mock.local',origin:'https://mock.local','x-forwarded-proto':'https'});assert.equal(listed.status,200);assert.equal(listed.body.data.length,1);assert.equal(listed.body.data[0].nome,'Visitante Teste');
+  const deleted=await invoke('visitantes/visit-test-1','DELETE',{}, {cookie,host:'mock.local',origin:'https://mock.local','x-forwarded-proto':'https'});assert.equal(deleted.status,403);assert.equal(tables.komodo_acessos.length,1);
 });
 test.after(()=>{global.fetch=originalFetch;delete process.env.SUPABASE_URL;delete process.env.SUPABASE_SERVICE_ROLE_KEY;});
