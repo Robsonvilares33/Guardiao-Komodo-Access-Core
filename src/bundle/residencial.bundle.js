@@ -1,4 +1,4 @@
-/*! Guardião Komodo — bundle residencial (gerado por scripts/build-bundles.mjs, não editar) src-sha256=0513fe180da2074c09ee68281a224f26b6c22453bee25e22623c2ce1af5db76a */
+/*! Guardião Komodo — bundle residencial (gerado por scripts/build-bundles.mjs, não editar) src-sha256=08e147595afffb24ada5f0d3b88f4ffc3743fc69136079b93fabaaa84fa586ae */
 /* src/core/KomodoDate.js */
 /**
  * KomodoDate — data "de hoje" sempre no fuso America/Sao_Paulo,
@@ -1153,6 +1153,12 @@ class GroqAdapter {
   async chat(systemPrompt, userMessage) {
     if (!window.apiService) throw new Error('Serviço de API não carregado.');
     return window.apiService.post('/ai/chat', { systemPrompt, userMessage });
+  }
+  // Busca vetorial no histórico de visitas (MongoDB Atlas + Voyage AI, via /api/ai/search).
+  // Devolve o array de linhas operacionais (módulo/data/hora/status) ou lança erro de rede/HTTP.
+  async semanticSearch(query) {
+    if (!window.apiService) throw new Error('Serviço de API não carregado.');
+    return window.apiService.post('/ai/search', { query });
   }
 }
 class AiProviderFactory {
@@ -3391,7 +3397,10 @@ class KomodoCopilot {
           this.contextFiles = [];
           response = await aiEngine.analyzeImage(base64, systemPrompt + " IMAGEM EM ANEXO. APLIQUE OCR E CHAT.");
       } else {
-          response = await aiEngine.chat(systemPrompt, text);
+          // Busca vetorial no histórico (best-effort, com timeout): o resultado entra como
+          // contexto na pergunta; se a busca estiver desligada ou falhar, o chat segue sem ela.
+          const history = await this._historyContext(text);
+          response = await aiEngine.chat(systemPrompt, history ? text + '\n' + history : text);
       }
 
       const loader = document.getElementById(loaderId);
@@ -3419,6 +3428,23 @@ class KomodoCopilot {
       const loader = document.getElementById(loaderId);
       if (loader) loader.textContent = String(e.message || 'Assistente de IA indisponível no momento.');
     }
+  }
+
+  // Busca vetorial no histórico de visitas (via AiProviderAdapter.semanticSearch).
+  // Best-effort: timeout de 5 s, qualquer erro devolve null e o chat segue sem o contexto.
+  // O servidor só devolve campos operacionais (módulo/data/hora/status); nada de PII.
+  async _historyContext(text) {
+    try {
+      const aiEngine = window.AiProviderFactory.getProvider();
+      if (typeof aiEngine.semanticSearch !== 'function') return null;
+      const rows = await Promise.race([
+        aiEngine.semanticSearch(text),
+        new Promise((r) => setTimeout(() => r(null), 5000)),
+      ]);
+      if (!Array.isArray(rows) || !rows.length) return null;
+      const lines = rows.map((r) => ['visita', r.modulo, r.data, r.hora, 'status ' + r.status].filter(Boolean).join(' '));
+      return '<historico>' + lines.join(' | ') + '</historico>';
+    } catch (e) { return null; }
   }
 
   _appendMsg(content, sender, id = null) {
