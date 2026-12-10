@@ -1,0 +1,51 @@
+name: backfill-embeddings
+# Backfill MANUAL (workflow_dispatch) das embeddings das visitas históricas para
+# a busca vetorial (MongoDB Atlas + Voyage AI). Executa
+# scripts/backfill-embeddings.mjs com --limit (padrão 5; teto diário 1000).
+# Motivo: o backfill NÃO roda do sandbox de desenvolvimento — o resolvedor DNS
+# de lá devolve IPs falsos do gateway para *.ryy5pxd.mongodb.net, recusa SRV/TXT
+# e o gateway intercepta o TCP da porta 27017 (TLS falha com "wrong version
+# number"). O runner do GitHub Actions tem DNS e rede reais, então é o lugar
+# certo para rodar este teste.
+# Segredos necessários no repositório: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
+# MONGODB_URI (connection string do usuário access-core-app, banco kac) e
+# VOYAGE_API_KEY (chave al- do Atlas). O script nunca imprime segredos: o log
+# mostra só contagens (indexadas / com erro) e o teto diário.
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Máximo de visitas a indexar nesta execução'
+        required: false
+        default: '5'
+permissions:
+  contents: read
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      MONGODB_URI: ${{ secrets.MONGODB_URI }}
+      VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
+      KAC_VECTOR: 'on'
+    steps:
+      - name: Verificar secrets (sem imprimir valores)
+        run: |
+          missing=""
+          for v in SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY MONGODB_URI VOYAGE_API_KEY; do
+            if [ -z "${!v}" ]; then missing="$missing $v"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Faltam secrets:$missing — configure em Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+          echo "Secrets presentes: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, MONGODB_URI, VOYAGE_API_KEY."
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci --no-audit --no-fund
+      - name: Backfill
+        run: node scripts/backfill-embeddings.mjs --limit ${{ inputs.limit }}
