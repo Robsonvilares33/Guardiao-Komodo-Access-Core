@@ -26,3 +26,11 @@ Status: **código pronto, DESLIGADO em produção** (`KAC_AI` ausente). `GROQ_AP
 
 ## Rollback
 Remover `KAC_AI` (ou a chave) do ambiente → 503 imediato, sem deploy de código.
+
+## Busca vetorial no histórico (`POST /api/ai/search`)
+
+Ver `VECTOR_SEARCH.md` (detalhes completos). Resumo: com `KAC_VECTOR=on` e a connection string
+do Atlas (`MONGODB_URI`) e a chave da Voyage (`VOYAGE_API_KEY`), a rota recebe a pergunta do
+operador, gera o embedding na Voyage e busca visitas similares no Atlas, restrita à própria org. Mesmos guardrails do chat (redação de PII, bloqueio de injeção, limite 10/min e 200/dia
+por org, auditoria `ai.search` sem conteúdo). O Copilot usa o resultado como contexto do chat
+(best-effort, timeout 5 s). Sem `KAC_VECTOR` → 503.

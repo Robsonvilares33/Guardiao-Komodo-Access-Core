@@ -1,4 +1,4 @@
-/*! Guardião Komodo — bundle agenda (gerado por scripts/build-bundles.mjs, não editar) src-sha256=b7ad950f5511dbbd9a3bfb8c67631eb88def5c2b9e763558da4315994e5b3c76 */
+/*! Guardião Komodo — bundle agenda (gerado por scripts/build-bundles.mjs, não editar) src-sha256=20811efbe6cbeaf488f36702b9f0d95a0a0a14a4ad9ebbad0ffc7c2c9a9bef6c */
 /* cordova.js */
 /* Stub vazio para a versão web: o app Android (Capacitor/Cordova) substitui este arquivo no build. Evita 404 no navegador. */
 
@@ -249,6 +249,12 @@ class GroqAdapter {
   async chat(systemPrompt, userMessage) {
     if (!window.apiService) throw new Error('Serviço de API não carregado.');
     return window.apiService.post('/ai/chat', { systemPrompt, userMessage });
+  }
+  // Busca vetorial no histórico de visitas (MongoDB Atlas + Voyage AI, via /api/ai/search).
+  // Devolve o array de linhas operacionais (módulo/data/hora/status) ou lança erro de rede/HTTP.
+  async semanticSearch(query) {
+    if (!window.apiService) throw new Error('Serviço de API não carregado.');
+    return window.apiService.post('/ai/search', { query });
   }
 }
 class AiProviderFactory {
@@ -3511,7 +3517,10 @@ class KomodoCopilot {
           this.contextFiles = [];
           response = await aiEngine.analyzeImage(base64, systemPrompt + " IMAGEM EM ANEXO. APLIQUE OCR E CHAT.");
       } else {
-          response = await aiEngine.chat(systemPrompt, text);
+          // Busca vetorial no histórico (best-effort, com timeout): o resultado entra como
+          // contexto na pergunta; se a busca estiver desligada ou falhar, o chat segue sem ela.
+          const history = await this._historyContext(text);
+          response = await aiEngine.chat(systemPrompt, history ? text + '\n' + history : text);
       }
 
       const loader = document.getElementById(loaderId);
@@ -3539,6 +3548,23 @@ class KomodoCopilot {
       const loader = document.getElementById(loaderId);
       if (loader) loader.textContent = String(e.message || 'Assistente de IA indisponível no momento.');
     }
+  }
+
+  // Busca vetorial no histórico de visitas (via AiProviderAdapter.semanticSearch).
+  // Best-effort: timeout de 5 s, qualquer erro devolve null e o chat segue sem o contexto.
+  // O servidor só devolve campos operacionais (módulo/data/hora/status); nada de PII.
+  async _historyContext(text) {
+    try {
+      const aiEngine = window.AiProviderFactory.getProvider();
+      if (typeof aiEngine.semanticSearch !== 'function') return null;
+      const rows = await Promise.race([
+        aiEngine.semanticSearch(text),
+        new Promise((r) => setTimeout(() => r(null), 5000)),
+      ]);
+      if (!Array.isArray(rows) || !rows.length) return null;
+      const lines = rows.map((r) => ['visita', r.modulo, r.data, r.hora, 'status ' + r.status].filter(Boolean).join(' '));
+      return '<historico>' + lines.join(' | ') + '</historico>';
+    } catch (e) { return null; }
   }
 
   _appendMsg(content, sender, id = null) {

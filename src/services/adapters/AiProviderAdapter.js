@@ -15,6 +15,12 @@ class GroqAdapter {
     if (!window.apiService) throw new Error('Serviço de API não carregado.');
     return window.apiService.post('/ai/chat', { systemPrompt, userMessage });
   }
+  // Busca vetorial no histórico de visitas (MongoDB Atlas + Voyage AI, via /api/ai/search).
+  // Devolve o array de linhas operacionais (módulo/data/hora/status) ou lança erro de rede/HTTP.
+  async semanticSearch(query) {
+    if (!window.apiService) throw new Error('Serviço de API não carregado.');
+    return window.apiService.post('/ai/search', { query });
+  }
 }
 class AiProviderFactory {
   static getProvider() {
