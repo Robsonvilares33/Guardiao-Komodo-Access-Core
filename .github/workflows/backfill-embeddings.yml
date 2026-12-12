@@ -15,18 +15,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Validate limit before secrets
+        id: validate_limit
         env:
           BACKFILL_LIMIT: ${{ inputs.limit }}
         run: |
-          if [[ ! "$BACKFILL_LIMIT" =~ ^[0-9]+$ ]]; then
+          if [[ ! "$BACKFILL_LIMIT" =~ ^([1-9][0-9]{0,2}|1000)$ ]]; then
             echo "::error::Limit must be an integer from 1 to 1000."
             exit 1
           fi
-          limit=$((10#$BACKFILL_LIMIT))
-          if (( limit < 1 || limit > 1000 )); then
-            echo "::error::Limit must be an integer from 1 to 1000."
-            exit 1
-          fi
+          printf "limit=%s\n" "$BACKFILL_LIMIT" >> "$GITHUB_OUTPUT"
       - name: Verify secrets without printing values
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -49,7 +46,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Backfill
         env:
-          BACKFILL_LIMIT: ${{ inputs.limit }}
+          BACKFILL_LIMIT: ${{ steps.validate_limit.outputs.limit }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           MONGODB_URI: ${{ secrets.MONGODB_URI }}
