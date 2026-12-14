@@ -91,3 +91,11 @@ Rode com `--dry-run` primeiro para ver o volume. Custo aproximado: ~1 token por 
 ## Rollback
 
 Remover `KAC_VECTOR` (ou qualquer uma das chaves) do ambiente → 503 imediato, sem deploy de código.
+
+## Operação em produção
+
+- Usuário Atlas de produção: `access-core-prod` (readWrite só no banco `kac`); a
+  `MONGODB_URI` de Production na Vercel precisa conferir com a senha vigente dele —
+  divergência gera `MongoServerError code=8000` (autenticação) nos logs
+  `KAC vector search/chat error`. Rotacionar a senha no Atlas exige atualizar a
+  variável e fazer um deploy novo para entrar em vigor.
