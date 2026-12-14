@@ -11,6 +11,7 @@ const require = createRequire(import.meta.url);
 const VEC = require('../lib/vector-store.cjs');
 const VOY = require('../lib/voyage.cjs');
 const MONGO = require('../lib/mongo.cjs');
+const BACKFILL = require('../lib/backfill-embeddings.cjs');
 
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
@@ -33,15 +34,11 @@ if (String(process.env.KAC_VECTOR || '').toLowerCase() !== 'on') { console.error
 if (!MONGO.enabled() || !VOY.enabled()) { console.error('config ausente: MONGODB_URI/VOYAGE_API_KEY'); process.exit(2); }
 
 const H = { apikey: key, Authorization: 'Bearer ' + key };
-const PAGE = 100; // lote de embeddings por chamada à Voyage (limite do plano: 128 textos)
-const SELECT = 'id,organization_id,modulo,data,hora,status,dia';
+const PAGE = 100; // lote de embeddings por chamada à Voyage (limite local: 128 textos)
 let done = 0, errors = 0;
 for (let from = 0; done + errors < Math.min(limit, cap); from += PAGE) {
-  const q = new URL(`${url}/rest/v1/komodo_acessos`);
-  q.searchParams.set('select', SELECT);
-  q.searchParams.set('order', 'data.asc,hora.asc,id.asc');
-  if (orgFilter) q.searchParams.set('organization_id', 'eq.' + orgFilter);
-  const r = await fetch(q, { headers: { ...H, Accept: 'application/json', 'Range-Unit': 'items', Range: `${from}-${from + PAGE - 1}`, Prefer: 'count=exact' } });
+  const { url: q, range } = BACKFILL.buildPageRequest(url, from, PAGE, orgFilter);
+  const r = await fetch(q, { headers: { ...H, Accept: 'application/json', 'Range-Unit': 'items', Range: range, Prefer: 'count=exact' } });
   if (!r.ok) { console.error(`falha ao ler komodo_acessos: HTTP ${r.status}`); process.exit(4); }
   const page = await r.json();
   const total = Number((r.headers.get('content-range') || '').split('/')[1]);
@@ -51,12 +48,18 @@ for (let from = 0; done + errors < Math.min(limit, cap); from += PAGE) {
   else {
     try {
       const { embeddings } = await VOY.embed(batch.map((v) => VEC.indexableText(v)), { inputType: 'document' });
-      for (let i = 0; i < batch.length; i++) {
-        const doc = VEC.buildVisitDocument(batch[i], embeddings[i]);
-        await MONGO.updateOne({ organization_id: doc.organization_id, visit_id: doc.visit_id }, { $set: doc });
-        done++;
-      }
-    } catch (e) { errors += batch.length; console.error('falha no lote:', String(e && e.message || '').replace(/[^A-Z_]/g, '').slice(0, 30)); }
+      const outcome = await BACKFILL.persistEmbeddingBatch(
+        batch,
+        embeddings,
+        async (visit, embedding) => {
+          const doc = VEC.buildVisitDocument(visit, embedding);
+          await MONGO.updateOne({ organization_id: doc.organization_id, visit_id: doc.visit_id }, { $set: doc });
+        },
+      );
+      done += outcome.done;
+      errors += outcome.errors;
+      if (outcome.errors) console.error(`falha em ${outcome.errors} documento(s) do lote`);
+    } catch { errors += batch.length; console.error(`falha no lote: ${batch.length} documento(s)`); }
   }
   if (page.length < PAGE || (Number.isFinite(total) && from + page.length >= total)) break;
 }
