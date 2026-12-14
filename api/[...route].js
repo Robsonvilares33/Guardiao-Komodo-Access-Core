@@ -154,14 +154,14 @@ async function indexVisitBestEffort(record){
     if(VEC_HOOK.fn)return await VEC_HOOK.fn(record,'upsert');
     if(!vectorOn()||!VEC.orgAllowed(record.organization_id))return;
     await Promise.race([VEC.upsertVisitEmbedding(record,{}),new Promise(r=>setTimeout(r,4000))]);
-  }catch(e){console.error('KAC vector index error:',String(e&&e.message||'').replace(/[^A-Z_]/g,'').slice(0,30));}
+  }catch(e){console.error('KAC vector index error: code='+String(e&&(e.code||e.message)||'').replace(/[^A-Z0-9_]/g,'').slice(0,40)+' name='+String(e&&e.name||'').replace(/[^A-Za-z]/g,'').slice(0,40)+' status='+(Number(e&&e.status)||0));}
 }
 async function deleteVisitIndexBestEffort(id,orgId){
   try{
     if(VEC_HOOK.fn)return await VEC_HOOK.fn({id,organization_id:orgId},'delete');
     if(!vectorOn()||!VEC.orgAllowed(orgId))return;
     await Promise.race([VEC.deleteVisitEmbedding(id,orgId,{}),new Promise(r=>setTimeout(r,4000))]);
-  }catch(e){console.error('KAC vector delete error:',String(e&&e.message||'').replace(/[^A-Z_]/g,'').slice(0,30));}
+  }catch(e){console.error('KAC vector delete error: code='+String(e&&(e.code||e.message)||'').replace(/[^A-Z0-9_]/g,'').slice(0,40)+' name='+String(e&&e.name||'').replace(/[^A-Za-z]/g,'').slice(0,40)+' status='+(Number(e&&e.status)||0));}
 }
 // Histórico relevante para o chat de IA (best-effort): a pergunta JÁ redigida vira embedding
 // (inputType 'document', mesmo padrão de /ai/search) e busca os top 5 no índice. Qualquer
@@ -175,7 +175,7 @@ async function searchHistoryBestEffort(orgId,question){
     work.catch(()=>{}); // se o teto de tempo vencer, a rejeição tardia não vira unhandled
     const rows=await Promise.race([work,new Promise(r=>setTimeout(()=>r([]),4000))]);
     return AIG.checkSearchResults(rows).rows;
-  }catch(e){console.error('KAC vector chat error:',String(e&&e.message||'').replace(/[^A-Z_]/g,'').slice(0,30));return [];}
+  }catch(e){console.error('KAC vector chat error: code='+String(e&&(e.code||e.message)||'').replace(/[^A-Z0-9_]/g,'').slice(0,40)+' name='+String(e&&e.name||'').replace(/[^A-Za-z]/g,'').slice(0,40)+' status='+(Number(e&&e.status)||0));return [];}
 }
 // Contexto do chat: registros de hoje + histórico vetorial, sem duplicar a mesma visita
 // (dedupe por id; sem id, pela chave operacional) e sob o teto de 50 do buildMessages —
@@ -193,7 +193,7 @@ async function indexVisitById(orgId,id){
     if(!VEC_HOOK.fn&&(!vectorOn()||!VEC.orgAllowed(orgId)))return;
     const rows=await db(VISITORS,{query:`select=id,organization_id,modulo,data,hora,status,dia&organization_id=eq.${orgId}&id=eq.${encodeURIComponent(id)}&limit=1`});
     if(rows?.[0])await indexVisitBestEffort(rows[0]);
-  }catch(e){console.error('KAC vector index error:',String(e&&e.message||'').replace(/[^A-Z_]/g,'').slice(0,30));}
+  }catch(e){console.error('KAC vector index error: code='+String(e&&(e.code||e.message)||'').replace(/[^A-Z0-9_]/g,'').slice(0,40)+' name='+String(e&&e.name||'').replace(/[^A-Za-z]/g,'').slice(0,40)+' status='+(Number(e&&e.status)||0));}
 }
 // Rotas da Fase C (só com KAC_SUPABASE_AUTH=on).
 async function phaseC(req,res,route,body){
@@ -294,7 +294,7 @@ module.exports=async function handler(req,res){
         try{const limit=VEC.parseSearchLimit(body.limit);const emb=await VOY.embed([red.text],{inputType:'document'});const rows=await VEC.searchVisits(session.orgId,emb.embeddings[0],limit,{});
           const chk=AIG.checkSearchResults(rows);await audit(session,'ai.search',null,{tokens:emb.tokens,redacted:Object.keys(red.found||{}),results:chk.rows.length},'ai');
           return reply(res,200,{success:true,data:chk.rows,aviso:'Sugestão gerada por IA; a decisão é do operador.'});}
-        catch(e){console.error('KAC vector search error:',String(e&&e.message||'').replace(/[^A-Z_]/g,'').slice(0,30));const invalidCode=e&&VEC.isVectorValidationError(e)&&(e.code==='VECTOR_INVALID_LIMIT'||e.code==='VECTOR_INVALID_QUERY')?e.code:null;if(invalidCode)return reply(res,422,{success:false,code:invalidCode,message:'Parâmetro de busca inválido.'});return reply(res,e&&e.status===429?429:503,{success:false,message:'Recurso de busca indisponível no momento.'});}}
+        catch(e){console.error('KAC vector search error: code='+String(e&&(e.code||e.message)||'').replace(/[^A-Z0-9_]/g,'').slice(0,40)+' name='+String(e&&e.name||'').replace(/[^A-Za-z]/g,'').slice(0,40)+' status='+(Number(e&&e.status)||0));const invalidCode=e&&VEC.isVectorValidationError(e)&&(e.code==='VECTOR_INVALID_LIMIT'||e.code==='VECTOR_INVALID_QUERY')?e.code:null;if(invalidCode)return reply(res,422,{success:false,code:invalidCode,message:'Parâmetro de busca inválido.'});return reply(res,e&&e.status===429?429:503,{success:false,message:'Recurso de busca indisponível no momento.'});}}
       if(!AIG.enabled()||req.method!=='POST'||route!=='/ai/chat')return reply(res,503,{success:false,message:'Recurso de IA ainda não está configurado para a hospedagem web.'});
       if(!AIG.orgAllowed(session.orgId))return reply(res,403,{success:false,code:'org_not_enabled',message:'O assistente de IA não está habilitado para esta empresa.'});
       if(!(await rateHit('ai:m:'+session.orgId,60,10,Date.now(),{failClosed:true}))||!(await rateHit('ai:d:'+session.orgId,86400,200,Date.now(),{failClosed:true})))return reply(res,429,{success:false,message:'Limite de uso da IA atingido. Tente mais tarde.'});
