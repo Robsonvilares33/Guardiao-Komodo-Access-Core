@@ -6,10 +6,10 @@ Status: **código pronto, DESLIGADO em produção** (`KAC_AI` ausente). `GROQ_AP
 1. Sessão obrigatória (cookie ou Supabase); MFA quando exigido; org resolvida no servidor.
 2. **Kill switch:** sem `KAC_AI=on` **e** `GROQ_API_KEY` → 503 e nenhuma chamada externa. `/api/ai/analyze` (imagens) permanece 503 — fotos não vão para provedor de IA.
 3. Guardrails (`lib/ai-guardrails.cjs`): limite por org (10/min, 200/dia), sanitização, **redação de PII** na pergunta (CPF, CNPJ, e-mail, telefone, placa, RG), bloqueio de injeção de prompt (422).
-4. **Minimização (LGPD):** o contexto enviado contém só `modulo, data, hora, status` das visitas **de hoje da própria org** (máx. 50). Nunca nome, unidade, placa, CPF, telefone ou e-mail. O `systemPrompt` enviado pelo navegador é **ignorado**; o prompt de sistema é fixo no servidor.
+4. **Minimização (LGPD):** o contexto enviado contém só `modulo, data, hora, status` das visitas **de hoje da própria org** mais, com a busca vetorial ligada (`KAC_VECTOR=on`), os **top 5 registros históricos** mais relevantes para a pergunta já redigida (best-effort, teto de 4 s, dedupe contra os de hoje, máx. 50 no total). Falha ou desligamento da busca não quebra o chat: segue só com hoje. Nunca nome, unidade, placa, CPF, telefone ou e-mail. O `systemPrompt` enviado pelo navegador é **ignorado**; o prompt de sistema é fixo no servidor.
 5. Provedor (`lib/ai-provider.cjs`): Groq `chat/completions`, modelo `openai/gpt-oss-20b` (override `KAC_AI_MODEL`), timeout 15 s, 600 tokens, sem identificadores de usuário/org.
 6. Saída: filtro bloqueia vazamento de segredos e redige PII; resposta marcada como sugestão ("a decisão é do operador").
-7. Auditoria `ai.chat` grava só contagem de tokens, tipos redigidos e se foi bloqueada — **nunca** pergunta ou resposta. Erros logados só como código.
+7. Auditoria `ai.chat` grava só contagem de tokens, tipos redigidos, se foi bloqueada e quantos registros do histórico vetorial entraram no contexto (`vectorResults`) — **nunca** pergunta ou resposta. Erros logados só como código.
 
 ## Variáveis
 | Variável | Onde | Observação |
