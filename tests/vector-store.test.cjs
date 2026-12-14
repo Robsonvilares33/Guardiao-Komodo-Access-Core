@@ -302,7 +302,7 @@ test('rota /ai/search: limit inválido → 422 sem chamada ao Voyage', async () 
     return previousFetch(url, ...args);
   };
   try {
-    for (const limit of [0, 21, 1.5, '5', null]) {
+    for (const limit of [0, 21, 1.5, '5', null, true]) {
       const r = await call('ai/search', { method: 'POST', cookie: true, body: { query: 'quem veio ontem?', limit } });
       assert.equal(r.status, 422, 'limit=' + String(limit));
     }
