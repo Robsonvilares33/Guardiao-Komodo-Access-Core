@@ -147,7 +147,7 @@ async function planLimitError(session,kind){
 // Texto indexado é o mesmo do backfill (só módulo/data/hora/status/dia — lib/vector-store.cjs).
 // Aguarda com teto de 4 s, como o aviso de chegada: em serverless, trabalho não aguardado pode
 // ser congelado depois da resposta e a visita nunca entraria no índice.
-const VEC_HOOK={fn:null}; // seam de teste (produção nunca define)
+const VEC_HOOK={fn:null,search:null}; // seams de teste (produção nunca define)
 function vectorOn(){return String(process.env.KAC_VECTOR||'').toLowerCase()==='on'&&VEC.enabled();}
 async function indexVisitBestEffort(record){
   try{
@@ -162,6 +162,31 @@ async function deleteVisitIndexBestEffort(id,orgId){
     if(!vectorOn()||!VEC.orgAllowed(orgId))return;
     await Promise.race([VEC.deleteVisitEmbedding(id,orgId,{}),new Promise(r=>setTimeout(r,4000))]);
   }catch(e){console.error('KAC vector delete error:',String(e&&e.message||'').replace(/[^A-Z_]/g,'').slice(0,30));}
+}
+// Histórico relevante para o chat de IA (best-effort): a pergunta JÁ redigida vira embedding
+// (inputType 'document', mesmo padrão de /ai/search) e busca os top 5 no índice. Qualquer
+// falha — kill switch desligado, org não habilitada, provedor fora, timeout de 4 s — devolve
+// [] e o chat segue só com os registros de hoje. Log sem PII, no padrão dos hooks acima.
+async function searchHistoryBestEffort(orgId,question){
+  try{
+    if(!vectorOn()||!VEC.orgAllowed(orgId))return [];
+    if(VEC_HOOK.search)return AIG.checkSearchResults(await VEC_HOOK.search(orgId,question)).rows;
+    const work=(async()=>{const emb=await VOY.embed([question],{inputType:'document',timeoutMs:3500});return VEC.searchVisits(orgId,emb.embeddings[0],5,{});})();
+    work.catch(()=>{}); // se o teto de tempo vencer, a rejeição tardia não vira unhandled
+    const rows=await Promise.race([work,new Promise(r=>setTimeout(()=>r([]),4000))]);
+    return AIG.checkSearchResults(rows).rows;
+  }catch(e){console.error('KAC vector chat error:',String(e&&e.message||'').replace(/[^A-Z_]/g,'').slice(0,30));return [];}
+}
+// Contexto do chat: registros de hoje + histórico vetorial, sem duplicar a mesma visita
+// (dedupe por id; sem id, pela chave operacional) e sob o teto de 50 do buildMessages —
+// o histórico sempre entra, o corte cai nos registros de hoje excedentes.
+function mergeChatContext(todayRecs,historyRows){
+  const key=r=>r&&r.id!=null?('id:'+r.id):[r?.modulo,r?.data,r?.hora,r?.status].join('|');
+  const seen=new Set((todayRecs||[]).map(key));
+  const history=[];
+  for(const r of historyRows||[]){const k=key(r);if(seen.has(k))continue;seen.add(k);history.push(r);if(history.length>=5)break;}
+  const records=[...(todayRecs||[]).slice(0,Math.max(0,50-history.length)),...history];
+  return {records,vectorUsed:history.length};
 }
 async function indexVisitById(orgId,id){
   try{
@@ -270,7 +295,22 @@ module.exports=async function handler(req,res){
           const chk=AIG.checkSearchResults(rows);await audit(session,'ai.search',null,{tokens:emb.tokens,redacted:Object.keys(red.found||{}),results:chk.rows.length},'ai');
           return reply(res,200,{success:true,data:chk.rows,aviso:'Sugestão gerada por IA; a decisão é do operador.'});}
         catch(e){console.error('KAC vector search error:',String(e&&e.message||'').replace(/[^A-Z_]/g,'').slice(0,30));const invalidCode=e&&VEC.isVectorValidationError(e)&&(e.code==='VECTOR_INVALID_LIMIT'||e.code==='VECTOR_INVALID_QUERY')?e.code:null;if(invalidCode)return reply(res,422,{success:false,code:invalidCode,message:'Parâmetro de busca inválido.'});return reply(res,e&&e.status===429?429:503,{success:false,message:'Recurso de busca indisponível no momento.'});}}
-      if(!AIG.enabled()||req.method!=='POST'||route!=='/ai/chat')return reply(res,503,{success:false,message:'Recurso de IA ainda não está configurado para a hospedagem web.'});if(!AIG.orgAllowed(session.orgId))return reply(res,403,{success:false,code:'org_not_enabled',message:'O assistente de IA não está habilitado para esta empresa.'});if(!(await rateHit('ai:m:'+session.orgId,60,10,Date.now(),{failClosed:true}))||!(await rateHit('ai:d:'+session.orgId,86400,200,Date.now(),{failClosed:true})))return reply(res,429,{success:false,message:'Limite de uso da IA atingido. Tente mais tarde.'});const today=KomodoDate.todayISO();const recs=await db(VISITORS,{query:`select=modulo,data,hora,status&${ORG}&data=eq.${today}&order=hora.asc&limit=50`});const prep=AIG.prepare(body.pergunta??body.userMessage,recs||[],{store:AI_RL,orgId:session.orgId});if(!prep.ok)return reply(res,prep.status,{success:false,code:prep.reason,message:prep.status===429?'Limite de uso da IA atingido.':prep.status===422?'Pergunta não permitida.':'Recurso de IA indisponível.'});try{const out=await AIP.chat(prep.messages);const chk=AIG.checkOutput(out.text);await audit(session,'ai.chat',null,{tokens:out.tokens,redacted:Object.keys(prep.redacted||{}),blocked:chk.blocked},'ai');return reply(res,200,{success:true,data:chk.text,bloqueada:chk.blocked,aviso:'Sugestão gerada por IA; a decisão é do operador.'});}catch(e){console.error('KAC ai error:',String(e&&e.message||'').replace(/[^A-Z_]/g,'').slice(0,30));return reply(res,e&&e.status===429?429:503,{success:false,message:'Recurso de IA indisponível no momento.'});}}return reply(res,404,{success:false,message:'Rota não encontrada.'});
+      if(!AIG.enabled()||req.method!=='POST'||route!=='/ai/chat')return reply(res,503,{success:false,message:'Recurso de IA ainda não está configurado para a hospedagem web.'});
+      if(!AIG.orgAllowed(session.orgId))return reply(res,403,{success:false,code:'org_not_enabled',message:'O assistente de IA não está habilitado para esta empresa.'});
+      if(!(await rateHit('ai:m:'+session.orgId,60,10,Date.now(),{failClosed:true}))||!(await rateHit('ai:d:'+session.orgId,86400,200,Date.now(),{failClosed:true})))return reply(res,429,{success:false,message:'Limite de uso da IA atingido. Tente mais tarde.'});
+      // Guardrails ANTES de qualquer chamada externa (embedding inclusive): só a pergunta
+      // sanitizada/redigida e sem injeção pode sair do servidor.
+      const prep=AIG.validateQuestion(body.pergunta??body.userMessage,{store:AI_RL,orgId:session.orgId});
+      if(!prep.ok)return reply(res,prep.status,{success:false,code:prep.reason,message:prep.status===429?'Limite de uso da IA atingido.':prep.status===422?'Pergunta não permitida.':'Recurso de IA indisponível.'});
+      const today=KomodoDate.todayISO();const recs=await db(VISITORS,{query:`select=id,modulo,data,hora,status&${ORG}&data=eq.${today}&order=hora.asc&limit=50`});
+      // Histórico relevante via busca vetorial (best-effort): sem ele, o chat só enxergava
+      // hoje e respondia "não há registros" para perguntas sobre meses anteriores.
+      const history=await searchHistoryBestEffort(session.orgId,prep.question);
+      const context=mergeChatContext(recs||[],history);
+      try{const out=await AIP.chat(AIG.buildMessages(prep.question,context.records));const chk=AIG.checkOutput(out.text);
+        await audit(session,'ai.chat',null,{tokens:out.tokens,redacted:Object.keys(prep.redacted||{}),blocked:chk.blocked,vectorResults:context.vectorUsed},'ai');
+        return reply(res,200,{success:true,data:chk.text,bloqueada:chk.blocked,aviso:'Sugestão gerada por IA; a decisão é do operador.'});}
+      catch(e){console.error('KAC ai error:',String(e&&e.message||'').replace(/[^A-Z_]/g,'').slice(0,30));return reply(res,e&&e.status===429?429:503,{success:false,message:'Recurso de IA indisponível no momento.'});}}return reply(res,404,{success:false,message:'Rota não encontrada.'});
   }catch(error){if(error.message==='SERVER_CONFIG')return reply(res,503,{success:false,message:'Serviço não configurado. Defina as variáveis de ambiente obrigatórias.'});if(error.status===409||error.code==='23505')return reply(res,409,{success:false,message:'Já existe um registro com este identificador.'});console.error('Komodo API error:',error.message||'unknown');return reply(res,500,{success:false,message:'Não foi possível concluir a operação.'});}
 };
 
@@ -279,4 +319,4 @@ const ALERTS=require('../lib/arrival-alerts.cjs').createAlerts({db,reply,audit,r
 const INV=require('../lib/visit-invites.cjs').createInvites({db,reply,audit,clean,rateHit:(...a)=>rateHit(...a),clientIp:(r)=>clientIp(r),hostFor:(s,w)=>ALERTS.hostFor(s,w),planCheck:(sess)=>planLimitError(sess,'visit'),onVisitCreated:(orgId,visitId)=>indexVisitById(orgId,visitId)});
 const ADMIN=require('../lib/admin-api.cjs').createAdmin({db,reply,audit,bearerSession,ONB,clean,rateHit:(...a)=>rateHit(...a)});
 module.exports.clientIp=clientIp;
-module.exports.safeSearch=safeSearch;module.exports.rateHit=rateHit;module.exports._rl=RL_DB;module.exports.sameOrigin=sameOrigin;module.exports._embed=EMBED;module.exports.sessionFor=sessionFor;module.exports.canDeleteVisit=canDeleteVisit;module.exports.canChangeVisit=canChangeVisit;module.exports._vecHook=VEC_HOOK;
+module.exports.safeSearch=safeSearch;module.exports.rateHit=rateHit;module.exports._rl=RL_DB;module.exports.sameOrigin=sameOrigin;module.exports._embed=EMBED;module.exports.sessionFor=sessionFor;module.exports.canDeleteVisit=canDeleteVisit;module.exports.canChangeVisit=canChangeVisit;module.exports._vecHook=VEC_HOOK;module.exports._mergeChatContext=mergeChatContext;

@@ -40,8 +40,11 @@ embedding, model, updated_at`.
 ## Uso pelo Copilot (`src/services/KomodoCopilot.js`)
 
 `_historyContext(text)` chama `AiProviderAdapter.semanticSearch(text)` (best-effort, timeout 5 s) e
-anexa os resultados como `<historico>…</historico>` na pergunta enviada ao `/api/ai/chat`. Se a
-busca estiver desligada ou falhar, o chat segue sem o contexto. Não há decisão automatizada de acesso.
+anexa os resultados como `<historico>…</historico>` na pergunta enviada ao `/api/ai/chat`. Além disso,
+o próprio servidor (`POST /api/ai/chat`) busca os top 5 registros históricos relevantes para a
+pergunta já redigida e os junta aos registros de hoje no contexto (best-effort, teto de 4 s,
+dedupe, máx. 50) — o chat enxerga o histórico mesmo sem o anexo do front. Se a busca estiver
+desligada ou falhar, o chat segue só com os registros de hoje. Não há decisão automatizada de acesso.
 
 ## Backfill
 
