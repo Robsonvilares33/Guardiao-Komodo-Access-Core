@@ -78,3 +78,12 @@ Migração 008 **proposta, não aplicada**. Nenhuma configuração do Supabase A
 - CSP Report-Only: `connect-src 'self' https://hcqcmirculeiyrpiwlpm.supabase.co` (ainda só observação).
 - E2E de UI no repositório: `scripts/e2e/ui-visit-actions.mjs` (Reagendar + Histórico; datas relativas a hoje em BRT; senha só via env).
 - Fase D (acessibilidade, sem mudança de comportamento): link "Pular para a agenda", foco visível e `prefers-reduced-motion` no login e em `/auth.html`.
+
+## Data de corte do login de admin por senha (produção)
+
+Ativada em 2026-12-14, após o admin ter MFA cadastrado e testado no novo login:
+`KAC_ADMIN_PASSWORD_CUTOFF=2026-12-14` no ambiente Production da Vercel. A partir
+dela, admin/owner só entra pelo novo login (Google/e-mail) com verificação em
+duas etapas; o login legado só por senha não serve mais para administradores.
+Para reverter em emergência: remover a variável (ou mover a data para o futuro)
+e fazer um deploy novo.
