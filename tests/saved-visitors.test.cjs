@@ -22,7 +22,7 @@ global.fetch=async(url,o={})=>{const u=new URL(url),t=u.pathname.replace('/rest/
   if(m==='DELETE'){for(const r of sel)rows.splice(rows.indexOf(r),1);return res(204,null);}return res(200,sel);};
 test.after(()=>{global.fetch=originalFetch;});
 function call(who,route,method='GET',body={},query={}){const r={statusCode:0,headers:{},setHeader(k,v){this.headers[k]=v;},end(v){this.body=v;}};
-  return Promise.resolve(handler({method,query:{route:route.split('/'),...query},body,headers:{cookie:'kac_session='+tok(who),host:'x.example'}},r)).then(()=>({status:r.statusCode,body:r.body?JSON.parse(r.body):null}));}
+  return Promise.resolve(handler({method,query:{route:route.split('/'),...query},body,headers:{cookie:'kac_session='+tok(who),host:'x.example',origin:'https://x.example'}},r)).then(()=>({status:r.statusCode,body:r.body?JSON.parse(r.body):null}));}
 
 test('sugestão: A vê só os salvos da própria empresa, filtrados pelo nome',async()=>{const r=await call('A','visitantes-salvos','GET',{}, {modulo:'empresarial',q:'ana'});assert.equal(r.status,200);assert.deepEqual(r.body.data.map(x=>x.id),[SV_A]);
   const q=calls.filter(c=>c.t==='kac_saved_visitors').at(-1).q;assert.ok(q.includes('organization_id=eq.'+ORG_A));assert.ok(q.includes('modulo=eq.empresarial'));assert.ok(!q.includes('organization_id=eq.'+ORG_B));});

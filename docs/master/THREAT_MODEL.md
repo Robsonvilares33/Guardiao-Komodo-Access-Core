@@ -3,7 +3,7 @@
 | Ameaça | Vetor | Controle atual | Lacuna / ação |
 |---|---|---|---|
 | Spoofing | Força bruta no login | PBKDF2 + rate limit atômico por IP | Sem MFA → Supabase Auth (Fase C) |
-| Spoofing de IP | Rate limit usa `x-real-ip`/`x-forwarded-for` | Atrás da Vercel, `x-real-ip` é definido pela borda | **Confiar só em `x-real-ip` da Vercel**; ignorar XFF vindo do cliente (ajustar código na Fase B) |
+| Spoofing de IP | Rate limit usa só `x-real-ip` | Atrás da Vercel, `x-real-ip` é definido/sobrescrito pela borda; XFF do cliente é ignorado; valor inválido vira `unknown` (bucket por e-mail/conta) | Validar a cadeia de confiança se um proxy externo entrar na frente |
 | Tampering | Escrita cross-tenant | Single-tenant hoje; RLS 005 testada no PGlite (26/26) | Filtro duplo por org na API |
 | Repudiation | Ação sem rastro | — | audit_log (006) |
 | Information disclosure | Chave service_role | Só no env do servidor (sensitive); 0 ocorrências no git e nos assets | Secret scanning no GitHub |

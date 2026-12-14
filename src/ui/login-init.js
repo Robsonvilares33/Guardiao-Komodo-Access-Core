@@ -59,12 +59,21 @@
         try { hasAdmin = await window.authService.hasAnyUser(); } catch (e) { if (navigator.onLine === false || /conectar/.test(e.message || '')) { offlineStop(); return; } throw e; }
         overlay.style.display = 'none';
 
-        if (hasAdmin) {
-            document.getElementById('loginForm').style.display = 'block';
-        } else {
+        // B2: o servidor não revela mais se já existe admin; a tela de login é o padrão e o
+        // primeiro acesso é alcançado pelo link (o servidor valida a chave de configuração).
+        function showBootstrap() {
             document.getElementById('screenSubtitle').textContent = 'Primeiro Acesso / Configuração Inicial';
+            document.getElementById('loginForm').style.display = 'none';
             document.getElementById('bootstrapForm').style.display = 'block';
         }
+        function showLogin() {
+            document.getElementById('screenSubtitle').textContent = 'Portaria e controle de acesso';
+            document.getElementById('bootstrapForm').style.display = 'none';
+            document.getElementById('loginForm').style.display = 'block';
+        }
+        if (hasAdmin) { showLogin(); } else { showBootstrap(); }
+        document.getElementById('firstAccessLink').addEventListener('click', function (e) { e.preventDefault(); showBootstrap(); });
+        document.getElementById('backToLoginLink').addEventListener('click', function (e) { e.preventDefault(); showLogin(); });
 
         // ---- Submit do LOGIN ----
         document.getElementById('loginForm').addEventListener('submit', async function (e) {

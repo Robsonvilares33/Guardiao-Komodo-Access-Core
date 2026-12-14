@@ -26,7 +26,7 @@ global.fetch=async(url,o={})=>{const u=new URL(url),t=u.pathname.split('/').pop(
   const sel=rows.filter(r=>[...u.searchParams].every(([k,v])=>['select','order','limit','and'].includes(k)||(v==='is.null'?r[k]==null:!v.startsWith('eq.')||String(r[k])===v.slice(3))));
   if(m==='PATCH'){sel.forEach(r=>Object.assign(r,body));return res(200,sel);}if(m==='DELETE'){sel.forEach(r=>rows.splice(rows.indexOf(r),1));return res(204,null);}return res(200,sel);};
 test.after(()=>{global.fetch=originalFetch;delete process.env.SUPABASE_URL;delete process.env.SUPABASE_SERVICE_ROLE_KEY;delete process.env.KAC_SUPABASE_AUTH;});
-function call(route,{method='GET',body={},bearer,cookie,query={}}={}){const r={statusCode:0,headers:{},setHeader(k,v){this.headers[k]=v;},end(v){this.body=v;}};const headers={};if(bearer)headers.authorization='Bearer '+bearer;if(cookie)headers.cookie='kac_session='+'C'.repeat(43);return Promise.resolve(handler({method,query:{route:route.split('/'),...query},body,headers},r)).then(()=>({status:r.statusCode,body:r.body?JSON.parse(r.body):null}));}
+function call(route,{method='GET',body={},bearer,cookie,query={}}={}){const r={statusCode:0,headers:{},setHeader(k,v){this.headers[k]=v;},end(v){this.body=v;}};const headers={host:'mock.local',origin:'https://mock.local'};if(bearer)headers.authorization='Bearer '+bearer;if(cookie)headers.cookie='kac_session='+'C'.repeat(43);return Promise.resolve(handler({method,query:{route:route.split('/'),...query},body,headers},r)).then(()=>({status:r.statusCode,body:r.body?JSON.parse(r.body):null}));}
 const ON=()=>{process.env.KAC_SUPABASE_AUTH='on';};
 const B=jwt('22222222-2222-4222-8222-222222222222'),NEW=jwt('44444444-4444-4444-8444-444444444444'),ADM1=jwt('11111111-1111-4111-8111-111111111111'),ADM2=jwt('11111111-1111-4111-8111-111111111111','aal2'),UNV=jwt('33333333-3333-4333-8333-333333333333');
 test('ponte: flag OFF → /auth/supabase/me e /session 404',async()=>{delete process.env.KAC_SUPABASE_AUTH;assert.equal((await call('auth/supabase/me',{bearer:B})).status,404);assert.equal((await call('auth/supabase/session',{method:'POST',bearer:B})).status,404);});
@@ -52,3 +52,21 @@ test('front: tela "Conta sem empresa vinculada", botão Abrir o sistema, atalho 
   const i=rd('src/ui/auth-init.js');assert.match(i,/c\.me\(\)/);assert.match(i,/show\('secNoOrg'\)/);assert.match(i,/c\.openApp\(\)/);assert.ok(!/localStorage\.setItem/.test(i),'nada persistente além do marcador de sessão já usado pelo app');
   assert.match(rd('login.html'),/id="newLoginLink" hidden/);assert.match(rd('src/ui/login-init.js'),/\/api\/auth\/supabase\/config/);assert.ok(fs.existsSync(__dirname+'/../cordova.js'));
   const c=rd('src/ui/SupabaseAuthClient.js');assert.match(c,/me\(\) \{ return api\('\/auth\/supabase\/me', 'GET'\)/);assert.match(c,/openApp\(\) \{ return api\('\/auth\/supabase\/session', 'POST'/);});
+// A1 (correção): vincular a conta Supabase revoga as sessões de senha do usuário — nenhuma sessão
+// criada antes do vínculo sobrevive; o próximo acesso é pelo novo login (com MFA p/ admin).
+test('link: vincular revoga as sessões de senha do usuário',async()=>{ON();
+  assert.ok(T.komodo_web_sessions.some(r=>r.user_id==='uA'),'sessão de senha de uA existe antes do vínculo');
+  const r=await call('auth/supabase/link',{method:'POST',bearer:ADM1,cookie:true});
+  assert.equal(r.status,200);assert.equal(r.body.data.linked,true);
+  assert.equal(T.komodo_web_sessions.filter(x=>x.user_id==='uA').length,0,'nenhuma sessão de uA sobrevive');
+  assert.equal(T.komodo_tbl_usuarios.find(u=>u.id==='uA').auth_user_id,'11111111-1111-4111-8111-111111111111');});
+// A1: usuário já vinculado que tenta vincular de novo → 409 (o vínculo não se repete).
+test('link: usuário já vinculado → 409 (não revincula)',async()=>{ON();
+  // uA já foi vinculado pelo teste anterior; nova sessão pela ponte (MFA aal2) e nova tentativa de vínculo.
+  const raw=(route,opts={})=>new Promise(ok=>{const rr={statusCode:0,headers:{},setHeader(k,v){this.headers[k.toLowerCase()]=v;},end(v){this.body=v;}};
+    handler({method:opts.method||'GET',query:{route:route.split('/')},body:opts.body||{},headers:opts.headers||{}},rr).then(()=>ok({status:rr.statusCode,headers:rr.headers,body:rr.body?JSON.parse(rr.body):null}));});
+  const s=await raw('auth/supabase/session',{method:'POST',headers:{host:'mock.local',origin:'https://mock.local',authorization:'Bearer '+ADM2,'x-forwarded-proto':'https'}});
+  assert.equal(s.status,200);
+  const tok=/kac_session=([^;]+)/.exec(String(s.headers['set-cookie']))[1];
+  const r=await raw('auth/supabase/link',{method:'POST',headers:{host:'mock.local',origin:'https://mock.local',cookie:'kac_session='+tok,authorization:'Bearer '+ADM2}});
+  assert.equal(r.status,409);});

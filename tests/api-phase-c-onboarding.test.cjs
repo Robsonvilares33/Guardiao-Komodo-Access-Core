@@ -6,10 +6,10 @@ process.env.SUPABASE_URL='https://mock-project.supabase.co';process.env.SUPABASE
 const jwt=(sub)=>'eyJhbGciOiJIUzI1NiJ9.'+Buffer.from(JSON.stringify({sub,aal:'aal1',role:'authenticated'})).toString('base64url')+'.sig_'+'x'.repeat(20);
 const NEW='44444444-4444-4444-8444-444444444444',UNV='33333333-3333-4333-8333-333333333333';
 const AUTH={[jwt(NEW)]:{id:NEW,email:'novo@example.com',email_confirmed_at:'2026-01-01'},[jwt(UNV)]:{id:UNV,email:'x@example.com',email_confirmed_at:null}};
-let rpc=[];let rpcResult={status:'created',organization_id:'o',user_id:'u'};
+let rpc=[];const rateHits=new Map();let rpcResult={status:'created',organization_id:'o',user_id:'u'};
 function res(s,b){return{ok:s<300,status:s,text:async()=>b==null?'':JSON.stringify(b)};}
 global.fetch=async(url,o={})=>{const u=new URL(url);if(u.pathname==='/auth/v1/user'){const usr=AUTH[(o.headers.Authorization||'').slice(7)];return usr?res(200,usr):res(401,{});}
-  if(u.pathname.endsWith('/rpc/kac_onboard_org')){rpc.push({body:JSON.parse(o.body),key:o.headers.apikey});return res(200,rpcResult);}return res(404,{});};
+  if(u.pathname.endsWith('/rpc/kac_rate_hit')){const b=JSON.parse(o.body);const n=(rateHits.get(b.p_bucket)||0)+1;rateHits.set(b.p_bucket,n);return res(200,n<=b.p_max);}if(u.pathname.endsWith('/rpc/kac_onboard_org')){rpc.push({body:JSON.parse(o.body),key:o.headers.apikey});return res(200,rpcResult);}return res(404,{});};
 test.after(()=>{global.fetch=originalFetch;delete process.env.KAC_SUPABASE_AUTH;});
 let ip=0;function call(body,bearer,fixedIp){const r={statusCode:0,setHeader(){},end(v){this.body=v;}};const headers={'x-real-ip':fixedIp||('10.0.0.'+(++ip))};if(bearer)headers.authorization='Bearer '+bearer;
   return Promise.resolve(handler({method:'POST',query:{route:['auth','supabase','onboarding']},body,headers},r)).then(()=>({status:r.statusCode,body:r.body?JSON.parse(r.body):null}));}
