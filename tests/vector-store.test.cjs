@@ -305,6 +305,7 @@ test('rota /ai/search: limit inválido → 422 sem chamada ao Voyage', async () 
     for (const limit of [0, 21, 1.5, '5', null, true]) {
       const r = await call('ai/search', { method: 'POST', cookie: true, body: { query: 'quem veio ontem?', limit } });
       assert.equal(r.status, 422, 'limit=' + String(limit));
+      assert.equal(r.body.code, 'VECTOR_INVALID_LIMIT');
     }
     assert.equal(voyageCalls, 0);
   } finally {
