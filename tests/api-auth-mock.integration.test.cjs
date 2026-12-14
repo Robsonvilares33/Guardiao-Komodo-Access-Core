@@ -12,6 +12,7 @@ function response(status, body = null) { return { ok: status >= 200 && status < 
 function parseQuery(url) { return Object.fromEntries(new URL(url).searchParams.entries()); }
 global.fetch = async (url, opts = {}) => {
   const u = new URL(url); const table = u.pathname.split('/').pop();
+  if (u.pathname.endsWith('/rpc/kac_rate_hit')) return response(200, true);
   if (u.pathname.endsWith('/rpc/komodo_bootstrap_admin_atomic')) {
     const p = JSON.parse(opts.body || '{}');
     if (tables.komodo_tbl_usuarios.length) return response(200, 'already_initialized');

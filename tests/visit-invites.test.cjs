@@ -75,3 +75,8 @@ test('UI: página pública sem script inline, token só do fragmento e removido 
 test('migration 014: token/código só em hash, RLS, redeem sem anon, LGPD cobre convites',()=>{const s=fs.readFileSync(path.join(__dirname,'../docs/master/migrations/014_visit_invites.sql'),'utf8');
   assert.ok(/token_hash text not null unique/i.test(s));assert.ok(/enable row level security/i.test(s));assert.ok(/revoke all on function public\.kac_visit_invite_redeem[^;]*from public, anon, authenticated/i.test(s));
   for(const k of ['invite_registrations','kac_visit_invites','invites_anonymized'])assert.ok(s.includes(k));assert.ok(!/drop table|truncate/i.test(s.replace(/--.*$/gm,'')));});
+test('B1: código emitido antes do HMAC (hash legado) continua encontrável na transição',async()=>{
+  const legacy={id:crypto.randomUUID(),organization_id:ORG_A,modulo:'empresarial',visitor_name:'Legado',host_label:null,unidade:null,note:null,visit_date:day(1),hora_inicio:'14:00',hora_fim:'16:00',expires_at:new Date(Date.now()+864e5).toISOString(),max_uses:1,uses:0,status:'active',revoked_at:null,created_at:new Date().toISOString(),token_hash:h(V.newToken()),code_hash:V.legacyCodeHash(ORG_A,'WXYZ2345'),created_by:'ua'};
+  T.kac_visit_invites.push(legacy);
+  const r=await call('A','convites-visita/codigo/WXYZ-2345');assert.equal(r.status,200);assert.equal(r.body.data.id,legacy.id);
+  assert.notEqual(V.codeHash(ORG_A,'WXYZ2345'),legacy.code_hash);});

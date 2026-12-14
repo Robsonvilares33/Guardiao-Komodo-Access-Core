@@ -77,9 +77,11 @@ Rode com `--dry-run` primeiro para ver o volume. Custo aproximado: ~1 token por 
    para ela não tem uso prático.
 3. Na Vercel: preencher as variáveis acima no Preview e fazer um deploy novo (a função só lê as
    variáveis do deploy em que foi gerada).
-4. Rodar o backfill para indexar o histórico; depois, cada visita nova precisa de um upsert
-   (`upsertVisitEmbedding`) no fluxo de criação — **ainda não ligado** (não há hook de criação de
-   visita nesta etapa; o backfill cobre o histórico e a rota funciona sobre o que já foi indexado).
+4. Rodar o backfill para indexar o histórico. Visitas novas entram sozinhas: o hook de indexação
+   (best-effort, teto de 4 s) roda na criação, na mudança de status, no reagendamento e na
+   confirmação de convite, e a exclusão remove do índice — sempre com o mesmo texto minimizado
+   do backfill e respeitando `KAC_VECTOR`/`KAC_VECTOR_ORGS`. Falha de indexação nunca quebra a
+   operação da visita; se o Atlas ficar fora do ar por um período, rode o backfill de novo.
 5. Registrar MongoDB Atlas e Voyage AI como suboperadores no aviso de privacidade
    (`docs/master/PRIVACY_NOTICE.md` — já feito nesta etapa).
 

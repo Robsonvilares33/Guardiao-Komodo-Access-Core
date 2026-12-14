@@ -16,8 +16,14 @@ const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
 const limitIdx = args.indexOf('--limit');
 const orgIdx = args.indexOf('--org');
-const limit = limitIdx >= 0 ? Number(args[limitIdx + 1]) : Infinity;
-const orgFilter = orgIdx >= 0 ? String(args[orgIdx + 1]) : null;
+// Validação estrita dos argumentos (o workflow passa o input por variável de ambiente;
+// aqui é a segunda barreira): --limit precisa ser inteiro positivo, --org precisa ser UUID.
+const limitRaw = limitIdx >= 0 ? String(args[limitIdx + 1] ?? '') : null;
+if (limitRaw !== null && !/^\d+$/.test(limitRaw)) { console.error('limite inválido: --limit precisa ser um inteiro positivo'); process.exit(2); }
+const limit = limitRaw !== null ? Number(limitRaw) : Infinity;
+if (!(limit >= 1)) { console.error('limite inválido: --limit precisa ser um inteiro positivo'); process.exit(2); }
+const orgFilter = orgIdx >= 0 ? String(args[orgIdx + 1] ?? '') : null;
+if (orgFilter !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orgFilter)) { console.error('organização inválida: --org precisa ser um UUID'); process.exit(2); }
 const cap = Math.min(Number(process.env.KAC_VECTOR_BACKFILL_DAILY_CAP || 1000) || 1000, 10000);
 
 const url = String(process.env.SUPABASE_URL || '').replace(/\/$/, '');
