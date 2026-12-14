@@ -39,7 +39,7 @@ let done = 0, errors = 0;
 for (let from = 0; done + errors < Math.min(limit, cap); from += PAGE) {
   const q = new URL(`${url}/rest/v1/komodo_acessos`);
   q.searchParams.set('select', SELECT);
-  q.searchParams.set('order', 'data.asc,hora.asc');
+  q.searchParams.set('order', 'data.asc,hora.asc,id.asc');
   if (orgFilter) q.searchParams.set('organization_id', 'eq.' + orgFilter);
   const r = await fetch(q, { headers: { ...H, Accept: 'application/json', 'Range-Unit': 'items', Range: `${from}-${from + PAGE - 1}`, Prefer: 'count=exact' } });
   if (!r.ok) { console.error(`falha ao ler komodo_acessos: HTTP ${r.status}`); process.exit(4); }
