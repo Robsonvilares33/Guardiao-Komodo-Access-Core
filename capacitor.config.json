@@ -1,1 +1,25 @@
-{"android":{"allowMixedContent":false,"captureInput":true,"webContentsDebuggingEnabled":false},"appId":"br.com.guardiaokomodo.accesscore","appName":"Guardião Komodo","plugins":{"SplashScreen":{"backgroundColor":"#0d0d0d","launchShowDuration":1200,"showSpinner":false}},"server":{"allowNavigation":["guardiao-komodo-access-core.vercel.app"],"cleartext":false,"url":"https://guardiao-komodo-access-core.vercel.app"},"webDir":"www"}
+{
+  "appId": "br.com.guardiaokomodo.accesscore",
+  "appName": "Guardião Komodo",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https",
+    "hostname": "localhost",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "backgroundColor": "#0d0d0d",
+      "launchShowDuration": 1200,
+      "showSpinner": false
+    },
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  }
+}

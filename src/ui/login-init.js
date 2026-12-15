@@ -49,12 +49,12 @@
         function offlineStop() { loadingLabel.textContent = 'SEM CONEXÃO — conecte-se à internet para entrar.'; overlay.setAttribute('role', 'alert'); try { window.dispatchEvent(new Event('kac:offline')); } catch (_) {} window.addEventListener('online', function () { window.location.reload(); }, { once: true }); }
         if (navigator.onLine === false) { offlineStop(); return; }
         // Aba nova com sessão de cookie ainda válida (ex.: veio do novo login via "Abrir o sistema"): retoma sem pedir senha de novo.
-        if (window.authService.isRemoteMode()) {
+        if (window.authService.isRemoteMode() && !(window.KacNative && window.KacNative.isNative())) {
             try { const d = await window.apiService.get('/auth/sessao'); if (d && d.user) { sessionStorage.setItem('komodo_session', JSON.stringify({ userId: d.user.id, email: d.user.email, role: d.user.role, expiresAt: d.expiresAt })); window.location.href = 'index.html'; return; } } catch (_) {}
         }
 
-        // Novo login (Fase C): mostra o atalho só se o servidor tiver o flag ligado.
-        if (window.authService.isRemoteMode()) { fetch('/api/auth/supabase/config', { credentials: 'same-origin' }).then(function (r) { if (r.ok) document.getElementById('newLoginLink').hidden = false; }).catch(function () {}); }
+        // Novo login (Fase C): mostra o atalho só se o servidor tiver o flag ligado (/api/auth/supabase/config; absoluto no app).
+        if (window.authService.isRemoteMode()) { fetch((window.KacNative ? window.KacNative.apiBase() : '/api') + '/auth/supabase/config', { credentials: window.KacNative && window.KacNative.isNative() ? 'omit' : 'same-origin' }).then(function (r) { if (r.ok) document.getElementById('newLoginLink').hidden = false; }).catch(function () {}); }
         let hasAdmin;
         try { hasAdmin = await window.authService.hasAnyUser(); } catch (e) { if (navigator.onLine === false || /conectar/.test(e.message || '')) { offlineStop(); return; } throw e; }
         overlay.style.display = 'none';
@@ -88,7 +88,15 @@
             btn.disabled = true;
 
             try {
-                await window.authService.login(emailInput.value, passInput.value);
+                try { await window.authService.login(emailInput.value, passInput.value); }
+                catch (err) {
+                    if (!err || !err.mfaRequired) throw err;
+                    // MFA exigido no app: pede o código do autenticador e conclui.
+                    const code = window.prompt('Verificação em duas etapas: digite o código de 6 dígitos do app autenticador.');
+                    if (!code) throw new Error('Código de verificação não informado.');
+                    if (err.challenge) await window.authService.verifyMfa(err.challenge, code);
+                    else await window.authService.login(emailInput.value, passInput.value, code);
+                }
                 overlay.style.display = 'flex';
                 loadingLabel.textContent = 'AUTENTICANDO...';
                 window.location.href = 'index.html';

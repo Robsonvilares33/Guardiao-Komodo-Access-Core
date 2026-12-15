@@ -13,9 +13,31 @@
   function search(modulo, q) {
     var key = modulo + '|' + String(q || '').toLowerCase();
     if (cache.has(key)) return Promise.resolve(cache.get(key));
-    return api().get('/visitantes-salvos?' + qs({ modulo: modulo, q: q })).then(function (rows) { rows = Array.isArray(rows) ? rows : []; cache.set(key, rows); if (cache.size > 40) cache.delete(cache.keys().next().value); return rows; });
+    return api().get('/visitantes-salvos?' + qs({ modulo: modulo, q: q })).then(function (rows) { rows = Array.isArray(rows) ? rows : []; cache.set(key, rows); if (cache.size > 40) cache.delete(cache.keys().next().value); return rows; })
+      .catch(function (e) {
+        if (root.kacSync && root.KomodoOffline && root.KomodoOffline.isNetworkError(e)) {
+          return root.kacSync.readSaved(modulo).then(function (rows) {
+            if (!rows) throw e;
+            var term = String(q || '').toLowerCase();
+            return rows.filter(function (r) { return !term || String(r.nome || '').toLowerCase().indexOf(term) !== -1 || String(r.placa || '').toLowerCase().indexOf(term) !== -1; });
+          });
+        }
+        throw e;
+      });
   }
-  function list(modulo) { return api().get('/visitantes-salvos?' + qs({ modulo: modulo, limit: 200 })).then(function (r) { return Array.isArray(r) ? r : []; }); }
+  function list(modulo) {
+    return api().get('/visitantes-salvos?' + qs({ modulo: modulo, limit: 200 })).then(function (r) {
+      var rows = Array.isArray(r) ? r : [];
+      if (root.kacSync) root.kacSync.cacheSaved(modulo, rows).catch(function () {});
+      return rows;
+    }).catch(function (e) {
+      // Offline: visitantes salvos do cache cifrado do aparelho.
+      if (root.kacSync && root.KomodoOffline && root.KomodoOffline.isNetworkError(e)) {
+        return root.kacSync.readSaved(modulo).then(function (rows) { if (rows) return rows; throw e; });
+      }
+      throw e;
+    });
+  }
   function update(id, data) { cache.clear(); return api().put('/visitantes-salvos/' + encodeURIComponent(id), data); }
   function remove(id) { cache.clear(); return api().delete('/visitantes-salvos/' + encodeURIComponent(id)); }
   function invalidate() { cache.clear(); }

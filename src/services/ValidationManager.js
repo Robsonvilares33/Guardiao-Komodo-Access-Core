@@ -34,6 +34,19 @@ class ValidationManager {
         };
     }
     
+    static normalizePlate(placa) {
+        return String(placa || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 7);
+    }
+
+    // Máscara de digitação: antiga AAA-1234 (hífen após 3 letras + 4 dígitos);
+    // Mercosul AAA1A23 sem hífen. Parcial mantém o que já dá para formatar.
+    static formatPlate(placa) {
+        const clean = this.normalizePlate(placa);
+        if (/^[A-Z]{3}[0-9]{4}$/.test(clean)) return clean.slice(0, 3) + '-' + clean.slice(3);
+        if (clean.length > 3 && /^[A-Z]{3}[0-9]+$/.test(clean)) return clean.slice(0, 3) + '-' + clean.slice(3);
+        return clean;
+    }
+
     static isValidMercosulOrOld(placa) {
         const clean = placa.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
         if (clean.length !== 7) return false;
