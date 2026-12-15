@@ -1,4 +1,4 @@
-/*! Guardião Komodo — bundle agenda (gerado por scripts/build-bundles.mjs, não editar) src-sha256=f4cd98ef60671e59282ade7403bda81312be823f0f5cd8d896e014b88a537535 */
+/*! Guardião Komodo — bundle agenda (gerado por scripts/build-bundles.mjs, não editar) src-sha256=46ca1be92675fc4636269f6b253d2c28c904a9c5873d5f57869c696a4596540f */
 /* cordova.js */
 /* Stub vazio para a versão web: o app Android (Capacitor/Cordova) substitui este arquivo no build. Evita 404 no navegador. */
 
@@ -3845,7 +3845,6 @@ class DashboardManager {
             }
         } else {
             this._summary('Métricas indisponíveis neste aparelho.');
-        }
         }
     }
 

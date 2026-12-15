@@ -202,7 +202,6 @@ class DashboardManager {
         } else {
             this._summary('Métricas indisponíveis neste aparelho.');
         }
-        }
     }
 
     // Exporta os dados atuais do Dashboard

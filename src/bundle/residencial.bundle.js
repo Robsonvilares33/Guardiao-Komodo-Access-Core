@@ -1,4 +1,4 @@
-/*! Guardião Komodo — bundle residencial (gerado por scripts/build-bundles.mjs, não editar) src-sha256=cb043268ef635529cf7d0019177529a83580922603516fc86350c466661729d8 */
+/*! Guardião Komodo — bundle residencial (gerado por scripts/build-bundles.mjs, não editar) src-sha256=4f8b9dd9691e01b319eb4be1e674f4678186d605f92654435eb38ee0740b8e33 */
 /* src/core/KomodoDate.js */
 /**
  * KomodoDate — data "de hoje" sempre no fuso America/Sao_Paulo,
@@ -3729,7 +3729,6 @@ class DashboardManager {
             }
         } else {
             this._summary('Métricas indisponíveis neste aparelho.');
-        }
         }
     }
 
