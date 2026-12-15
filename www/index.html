@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Guardião Komodo</title>
+<style>
+  html,body{margin:0;height:100%;background:#0d0d0d;color:#f5f5f5;font-family:system-ui,sans-serif}
+  main{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:24px}
+  h1{font-size:22px;margin:0} p{margin:0;color:#bbb;max-width:320px;line-height:1.5}
+  a{color:#fff;background:#1f6feb;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+  <h1>Guardião Komodo</h1>
+  <p>Conectando ao sistema… Se esta tela persistir, verifique a internet do aparelho e tente de novo.</p>
+  <a href="https://guardiao-komodo-access-core.vercel.app">Abrir o sistema</a>
+</main>
+<script>
+  // Fallback local do APK: o Capacitor carrega a produção via server.url.
+  // Esta página só aparece sem rede na primeira abertura.
+  setTimeout(function(){ if (navigator.onLine) location.replace('https://guardiao-komodo-access-core.vercel.app'); }, 2500);
+</script>
+</body>
+</html>

@@ -1,5 +1,20 @@
 {
   "dependencies": {
-    "mongodb": "^7.10.0"
+    "mongodb": "^7.10.0",
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/app": "^6.0.0",
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/network": "^6.0.0",
+    "@capacitor/splash-screen": "^6.0.0",
+    "@capacitor/status-bar": "^6.0.0"
+  },
+  "name": "guardiao-komodo-access-core",
+  "private": true,
+  "version": "1.0.0",
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0"
+  },
+  "scripts": {
+    "cap:sync": "cap sync android"
   }
 }
