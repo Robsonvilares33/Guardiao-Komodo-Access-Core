@@ -177,15 +177,35 @@ async function searchHistoryBestEffort(orgId,question){
     return AIG.checkSearchResults(rows).rows;
   }catch(e){console.error('KAC vector chat error: code='+String(e&&(e.code||e.message)||'').replace(/[^A-Z0-9_]/g,'').slice(0,40)+' name='+String(e&&e.name||'').replace(/[^A-Za-z]/g,'').slice(0,40)+' status='+(Number(e&&e.status)||0));return [];}
 }
+
+// Período citado na pergunta ("outubro", "outubro/2026", "10/2026", "mês passado"):
+// a busca vetorial sozinha não casa mês por extenso com o texto indexado (data ISO),
+// então o histórico do período vem de consulta determinística ao banco da org.
+const CHAT_MONTHS={janeiro:1,fevereiro:2,marco:3,abril:4,maio:5,junho:6,julho:7,agosto:8,setembro:9,outubro:10,novembro:11,dezembro:12};
+function parseChatPeriod(question,today){
+  const q=String(question||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  const [ty,tm]=String(today).split('-').map(Number);
+  let y=null,m=null;
+  const named=q.match(new RegExp('\\b('+Object.keys(CHAT_MONTHS).join('|')+')\\b(?:\\s*(?:de|/)\\s*(\\d{4}))?'));
+  const numeric=q.match(/\b(0?[1-9]|1[0-2])\/(\d{4})\b/);
+  if(named){m=CHAT_MONTHS[named[1]];y=named[2]?Number(named[2]):(m>tm?ty-1:ty);}
+  else if(numeric){m=Number(numeric[1]);y=Number(numeric[2]);}
+  else if(/mes passado/.test(q)){m=tm===1?12:tm-1;y=tm===1?ty-1:ty;}
+  else if(/este mes|mes atual/.test(q)){m=tm;y=ty;}
+  if(!m||!y||y<2000||y>2100)return null;
+  const mm=String(m).padStart(2,'0');const last=new Date(Date.UTC(y,m,0)).getUTCDate();
+  return {de:`${y}-${mm}-01`,ate:`${y}-${mm}-${String(last).padStart(2,'0')}`};
+}
 // Contexto do chat: registros de hoje + histórico vetorial, sem duplicar a mesma visita
 // (dedupe por id; sem id, pela chave operacional) e sob o teto de 50 do buildMessages —
 // o histórico sempre entra, o corte cai nos registros de hoje excedentes.
 function mergeChatContext(todayRecs,historyRows){
   const key=r=>r&&r.id!=null?('id:'+r.id):[r?.modulo,r?.data,r?.hora,r?.status].join('|');
-  const seen=new Set((todayRecs||[]).map(key));
+  const seen=new Set();const base=[];
+  for(const r of todayRecs||[]){const k=key(r);if(seen.has(k))continue;seen.add(k);base.push(r);}
   const history=[];
   for(const r of historyRows||[]){const k=key(r);if(seen.has(k))continue;seen.add(k);history.push(r);if(history.length>=5)break;}
-  const records=[...(todayRecs||[]).slice(0,Math.max(0,50-history.length)),...history];
+  const records=[...base.slice(0,Math.max(0,50-history.length)),...history];
   return {records,vectorUsed:history.length};
 }
 async function indexVisitById(orgId,id){
@@ -303,11 +323,18 @@ module.exports=async function handler(req,res){
       const prep=AIG.validateQuestion(body.pergunta??body.userMessage,{store:AI_RL,orgId:session.orgId});
       if(!prep.ok)return reply(res,prep.status,{success:false,code:prep.reason,message:prep.status===429?'Limite de uso da IA atingido.':prep.status===422?'Pergunta não permitida.':'Recurso de IA indisponível.'});
       const today=KomodoDate.todayISO();const recs=await db(VISITORS,{query:`select=id,modulo,data,hora,status&${ORG}&data=eq.${today}&order=hora.asc&limit=50`});
-      // Histórico relevante via busca vetorial (best-effort): sem ele, o chat só enxergava
-      // hoje e respondia "não há registros" para perguntas sobre meses anteriores.
+      // Histórico determinístico do banco da org: período citado na pergunta ou as
+      // 20 visitas mais recentes. Sem isso o chat só enxergava hoje + top 5 vetorial
+      // (que não casa "outubro" com a data ISO indexada) e negava registros existentes.
+      const period=parseChatPeriod(prep.question,today);
+      let histDb=[];try{histDb=await db(VISITORS,{query:period?`select=id,modulo,data,hora,status&${ORG}&data=gte.${period.de}&data=lte.${period.ate}&order=data.asc,hora.asc&limit=50`:`select=id,modulo,data,hora,status&${ORG}&data=not.is.null&order=data.desc,hora.desc&limit=20`})||[];}catch(e){histDb=[];}
+      // Visitantes salvos da org (nome/módulo/contagem — o que a aba mostra; viewer só contagem).
+      let savedRows=[];try{savedRows=await db('kac_saved_visitors',{query:`select=nome,modulo,visits_count,last_seen_at&${ORG}&order=last_seen_at.desc&limit=50`})||[];}catch(e){savedRows=[];}
+      const savedVisitors=session.orgRole==='viewer'?[]:savedRows;
+      // Histórico relevante via busca vetorial (best-effort), somado ao determinístico.
       const history=await searchHistoryBestEffort(session.orgId,prep.question);
-      const context=mergeChatContext(recs||[],history);
-      try{const out=await AIP.chat(AIG.buildMessages(prep.question,context.records));const chk=AIG.checkOutput(out.text);
+      const context=mergeChatContext([...(recs||[]),...histDb],history);
+      try{const out=await AIP.chat(AIG.buildMessages(prep.question,context.records,{savedVisitors,savedTotal:savedRows.length}));const chk=AIG.checkOutput(out.text);
         await audit(session,'ai.chat',null,{tokens:out.tokens,redacted:Object.keys(prep.redacted||{}),blocked:chk.blocked,vectorResults:context.vectorUsed},'ai');
         return reply(res,200,{success:true,data:chk.text,bloqueada:chk.blocked,aviso:'Sugestão gerada por IA; a decisão é do operador.'});}
       catch(e){console.error('KAC ai error:',String(e&&e.message||'').replace(/[^A-Z_]/g,'').slice(0,30));return reply(res,e&&e.status===429?429:503,{success:false,message:'Recurso de IA indisponível no momento.'});}}return reply(res,404,{success:false,message:'Rota não encontrada.'});
@@ -319,4 +346,4 @@ const ALERTS=require('../lib/arrival-alerts.cjs').createAlerts({db,reply,audit,r
 const INV=require('../lib/visit-invites.cjs').createInvites({db,reply,audit,clean,rateHit:(...a)=>rateHit(...a),clientIp:(r)=>clientIp(r),hostFor:(s,w)=>ALERTS.hostFor(s,w),planCheck:(sess)=>planLimitError(sess,'visit'),onVisitCreated:(orgId,visitId)=>indexVisitById(orgId,visitId)});
 const ADMIN=require('../lib/admin-api.cjs').createAdmin({db,reply,audit,bearerSession,ONB,clean,rateHit:(...a)=>rateHit(...a)});
 module.exports.clientIp=clientIp;
-module.exports.safeSearch=safeSearch;module.exports.rateHit=rateHit;module.exports._rl=RL_DB;module.exports.sameOrigin=sameOrigin;module.exports._embed=EMBED;module.exports.sessionFor=sessionFor;module.exports.canDeleteVisit=canDeleteVisit;module.exports.canChangeVisit=canChangeVisit;module.exports._vecHook=VEC_HOOK;module.exports._mergeChatContext=mergeChatContext;
+module.exports.safeSearch=safeSearch;module.exports.rateHit=rateHit;module.exports._rl=RL_DB;module.exports.sameOrigin=sameOrigin;module.exports._embed=EMBED;module.exports.sessionFor=sessionFor;module.exports.canDeleteVisit=canDeleteVisit;module.exports.canChangeVisit=canChangeVisit;module.exports._vecHook=VEC_HOOK;module.exports._mergeChatContext=mergeChatContext;module.exports._parseChatPeriod=parseChatPeriod;

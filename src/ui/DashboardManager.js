@@ -32,8 +32,21 @@ class DashboardManager {
      * Calcula as métricas matemáticas e engatilha o Chart.js
      * @param {Array} dataset - Dados analíticos completos
      */
+    _summary(text) {
+        let el = document.getElementById('dashSummary');
+        if (!el) {
+            const overlay = document.getElementById('dashModalOverlay');
+            if (!overlay) return;
+            el = document.createElement('p'); el.id = 'dashSummary'; el.setAttribute('role', 'status');
+            overlay.insertBefore(el, overlay.firstChild);
+        }
+        el.textContent = text;
+    }
+
     renderDashboard(dataset) {
-        if (!dataset) return;
+        if (!Array.isArray(dataset)) { this._summary('Não foi possível carregar as métricas.'); return; }
+        if (!dataset.length) this._summary('Nenhum registro neste módulo ainda — as métricas aparecem após o primeiro cadastro.');
+        else this._summary(dataset.length + ' registro(s) no módulo ' + (this.currentModulo || '') + '.');
         
         const tiposCount = { 'Morador': 0, 'Visitante': 0, 'Prestador': 0, 'Delivery': 0, 'Outros': 0 };
         const horariosCount = { 'Manhã (06-12)': 0, 'Tarde (12-18)': 0, 'Noite (18-24)': 0 };
@@ -157,7 +170,7 @@ class DashboardManager {
             }
 
         } else {
-            console.warn("Chart.js não carregado. Módulo Dashboard ignorado.");
+            this._summary((dataset.length ? dataset.length + ' registro(s). ' : '') + 'Gráficos indisponíveis: biblioteca não carregada.');
         }
     }
 
@@ -178,19 +191,24 @@ class DashboardManager {
         // Fase 6: Ao invés de puxar apenas o dailyData do Store, busca os dados agregados globais do Repositório
         if (window.VisitorRepository) {
             try {
-                const moduloAtual = window.location.pathname.includes('index') ? 'empresarial' : 'residencial';
+                const moduloAtual = window.location.pathname.includes('residencial') ? 'residencial' : 'empresarial'; // raiz '/' e index.html = empresarial
                 this.currentGlobalData = await window.VisitorRepository.getAllByModule(moduloAtual);
                 this.currentModulo = moduloAtual;
                 this.renderDashboard(this.currentGlobalData);
             } catch (e) {
                 console.error("Erro ao carregar métricas analíticas:", e);
+                this._summary('Não foi possível carregar as métricas. Verifique a conexão e tente de novo.');
             }
+        } else {
+            this._summary('Métricas indisponíveis neste aparelho.');
+        }
         }
     }
 
     // Exporta os dados atuais do Dashboard
     async exportCurrentData() {
-        if (!this.currentGlobalData || !window.PdfExportService) return;
+        if (!window.PdfExportService) { alert('Módulo de PDF não carregado.'); return; }
+        if (!this.currentGlobalData || !this.currentGlobalData.length) { alert('Nenhum registro para exportar neste módulo.'); return; }
         if (window.KacVendor) { try { await window.KacVendor.pdf(); } catch (e) { alert('Não foi possível carregar o módulo de PDF. Verifique a conexão.'); return; } }
         window.PdfExportService.exportAdvancedReport(this.currentGlobalData, "Relatório Analítico Completo", this.currentModulo.toUpperCase());
     }

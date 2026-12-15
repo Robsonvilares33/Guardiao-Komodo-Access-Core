@@ -163,7 +163,9 @@ document.addEventListener('DOMContentLoaded', async function() {
                 var typeStr = btnType ? btnType.getAttribute('data-val') : "Visita";
                 
                 if (!nomeVal || nomeVal.trim().length < 3) {
-                    alert("Nome deve conter pelo menos 3 caracteres.");
+                    showInlineMsg(modalContent, 'formError', 'Informe o nome do visitante (pelo menos 3 caracteres) para salvar.');
+                    var nomeInput = document.getElementById('idxF1'); if (nomeInput) nomeInput.focus();
+                    alert("Informe o nome do visitante (pelo menos 3 caracteres) para salvar.");
                     return;
                 }
                 
@@ -433,7 +435,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         if (!filtered.length) {
             var empty = document.createElement('h3');
             empty.className = 'empty-records-message';
-            empty.textContent = 'Nenhum registro para este período.';
+            empty.textContent = searchTerm ? 'Nenhum registro encontrado para \u201C' + searchTerm + '\u201D.' : 'Nenhum registro para este período.';
             container.appendChild(empty);
             return;
         }
@@ -600,6 +602,14 @@ document.addEventListener('DOMContentLoaded', async function() {
         }
     });
 
+
+    // Mensagem de validação visível na própria tela (alert sozinho pode passar despercebido).
+    function showInlineMsg(anchor, id, text) {
+        var el = document.getElementById(id);
+        if (!el && anchor) { el = document.createElement('p'); el.id = id; el.setAttribute('role', 'alert'); anchor.appendChild(el); }
+        if (el) el.textContent = text;
+    }
+
     // Debounce Helper
     function debounce(func, wait) {
         let timeout;
@@ -683,7 +693,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         var database = await loadHistory();
         var nome = quickInput.value.trim();
         var hora = document.getElementById('quickTime').value || "00:00";
-        if (!nome) { alert('Digite um nome ou selecione da lista.'); return; }
+        if (!nome) { showInlineMsg(quickAddModule, 'quickMsg', 'Digite um nome ou selecione um visitante da lista para agendar.'); quickInput.focus(); alert('Digite um nome ou selecione da lista.'); return; }
         
         var saved = quickSaved ? quickSaved.picked() : null;
         if (saved && saved._visit) saved = null;
@@ -718,7 +728,7 @@ document.addEventListener('DOMContentLoaded', async function() {
             quickInput.value = '';
             if (quickSaved) quickSaved.clear();
             quickAddModule.classList.remove('active');
-            alert('Registro Adicionado com Sucesso!');
+            alert(saved || found ? 'Registro Adicionado com Sucesso!' : 'Visitante não cadastrado: agendado como novo visitante. Complete o cadastro em Nova visita se precisar de mais dados.');
         } catch(err) {
             alert("Erro ao salvar: " + err.message);
         }
@@ -752,7 +762,7 @@ document.addEventListener('DOMContentLoaded', async function() {
             const state = window.appStore ? window.appStore.getState('visitors') : null;
             const dailyData = state ? state.dailyData : [];
             const diaAtivo = state ? state.diaAtivo : diaAtual;
-            window.PdfExportService.exportTurnReport(dailyData, diaAtivo, "EMPRESARIAL");
+            try { if (window.PdfExportService.exportTurnReport(dailyData, diaAtivo, "EMPRESARIAL")) alert("PDF do turno gerado. Verifique os downloads do aparelho."); } catch (e) { alert("Não foi possível gerar o PDF: " + e.message); }
         } else {
             alert("Módulo de PDF não carregado.");
         }
