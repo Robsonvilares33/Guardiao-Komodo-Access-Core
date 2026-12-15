@@ -216,7 +216,7 @@
                     modulo: dto.modulo,
                     dia: dto.dia,
                     hora: dto.hora,
-                    nome: dto.nome || "Registro sem nome",
+                    nome: dto.nome || "",
                     unidade: dto.unidade || "Não informada",
                     tipo: dto.tipo,
                     placa: dto.placaFinal,
@@ -232,6 +232,11 @@
                 recordToSave.salvar = !isMorador && (!remember || remember.checked);
                 if (!isMorador) recordToSave.visitante = { placa: dto.placa || '', cor: dto.cor || '', marca: brandStr === 'Sem Veículo' ? '' : brandStr, tipo: baseType };
 
+                if (!dto.nome || dto.nome.trim().length < 3) {
+                    showInlineMsg(document.getElementById('modalContent'), 'formError', 'Informe o nome (pelo menos 3 caracteres) para salvar.');
+                    alert('Informe o nome (pelo menos 3 caracteres) para salvar.');
+                    return;
+                }
                 // 2. O ValidationManager valida as regras de negócio puros
                 var valResult = window.ValidationManager.validateVisitor(recordToSave);
                 if (!valResult.isValid) {
@@ -433,7 +438,7 @@
         if (!filtered.length) {
             var empty = document.createElement('h3');
             empty.className = 'empty-records-message';
-            empty.textContent = 'Nenhum registro para este período.';
+            empty.textContent = searchTerm ? 'Nenhum registro encontrado para \u201C' + searchTerm + '\u201D.' : 'Nenhum registro para este período.';
             container.appendChild(empty);
             return;
         }
@@ -696,10 +701,18 @@
         if (!quickAddModule.contains(event.target)) closeQuickSuggestions();
     });
 
+
+    // Mensagem de validação visível na própria tela (alert sozinho pode passar despercebido).
+    function showInlineMsg(anchor, id, text) {
+        var el = document.getElementById(id);
+        if (!el && anchor) { el = document.createElement('p'); el.id = id; el.setAttribute('role', 'alert'); anchor.appendChild(el); }
+        if (el) el.textContent = text;
+    }
+
     document.getElementById('btnQuickAdd').addEventListener('click', async function() {
         var name = quickInput.value.trim();
         var time = document.getElementById('quickTime').value || '00:00';
-        if (!name) { alert('Digite ou selecione o nome da pessoa.'); return; }
+        if (!name) { showInlineMsg(quickAddModule, 'quickMsg', 'Digite ou selecione o nome da pessoa para agendar.'); quickInput.focus(); alert('Digite ou selecione o nome da pessoa.'); return; }
 
         var saved = quickSaved ? quickSaved.picked() : null;
         if (saved && saved._visit) saved = null;
@@ -715,7 +728,8 @@
         if (!source) {
             document.getElementById('mainModalOverlay').setAttribute('open', '');
             document.querySelector('#form-visitante [data-field="nome"]').value = name;
-            alert('Complete o cadastro antes de criar um agendamento rápido.');
+            showInlineMsg(quickAddModule, 'quickMsg', 'Visitante não cadastrado: complete o cadastro para agendar.');
+            alert('Visitante não cadastrado: complete o cadastro antes de criar um agendamento rápido.');
             return;
         }
 
@@ -797,7 +811,7 @@
             const state = window.appStore ? window.appStore.getState('visitors') : null;
             const dailyData = state ? state.dailyData : [];
             const diaAtivo = state ? state.diaAtivo : 'qui';
-            window.PdfExportService.exportTurnReport(dailyData, diaAtivo, "RESIDENCIAL");
+            try { if (window.PdfExportService.exportTurnReport(dailyData, diaAtivo, "RESIDENCIAL")) alert("PDF do turno gerado. Verifique os downloads do aparelho."); } catch (e) { alert("Não foi possível gerar o PDF: " + e.message); }
         } else {
             alert("Módulo de PDF não carregado.");
         }

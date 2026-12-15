@@ -15,8 +15,10 @@ class PdfExportService {
     static exportTurnReport(dailyData, diaAtivo, moduleName = "RESIDENCIAL") {
         if (typeof window.jspdf === 'undefined') {
             alert('A biblioteca jsPDF não foi carregada no sistema offline.');
-            return;
+            return false;
         }
+        dailyData = Array.isArray(dailyData) ? dailyData : [];
+        diaAtivo = String(diaAtivo || '');
 
         const { jsPDF } = window.jspdf;
         const doc = new jsPDF();
@@ -31,17 +33,17 @@ class PdfExportService {
         const body = [];
         
         // Garante a ordenação temporal
-        const sortedData = [...dailyData].sort((a, b) => a.hora.localeCompare(b.hora));
+        const sortedData = [...dailyData].sort((a, b) => String(a.hora || '').localeCompare(String(b.hora || '')));
         
         sortedData.forEach(item => {
             const parentescoStr = item.parentesco && item.parentesco !== '-' ? ` (${item.parentesco})` : '';
             const isAlert = item.alerta ? 'SIM (RISCO)' : 'NORMAL';
             body.push([
-                item.hora, 
-                item.nome, 
-                item.unidade, 
-                item.tipo + parentescoStr, 
-                item.placa, 
+                item.hora || '-', 
+                item.nome || '-', 
+                item.unidade || '-', 
+                (item.tipo || '-') + parentescoStr, 
+                item.placa || '-', 
                 isAlert
             ]);
         });
@@ -57,7 +59,9 @@ class PdfExportService {
             });
         }
 
+        if (!body.length) doc.text('Nenhum registro neste turno.', 14, 44);
         doc.save(`komodo_${moduleName.toLowerCase()}_turno.pdf`);
+        return true;
     }
 
     /**
@@ -67,8 +71,9 @@ class PdfExportService {
     static exportAdvancedReport(dataset, reportTitle = "Relatório Geral Analítico", moduleName = "GERAL") {
         if (typeof window.jspdf === 'undefined') {
             alert('A biblioteca jsPDF não foi carregada.');
-            return;
+            return false;
         }
+        dataset = Array.isArray(dataset) ? dataset : [];
 
         const { jsPDF } = window.jspdf;
         const doc = new jsPDF('landscape'); // Landscape para caber mais dados
@@ -136,6 +141,7 @@ class PdfExportService {
         }
 
         doc.save(`komodo_${moduleName.toLowerCase()}_relatorio_avancado.pdf`);
+        return true;
     }
 }
 

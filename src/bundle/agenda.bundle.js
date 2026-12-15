@@ -1,4 +1,4 @@
-/*! Guardião Komodo — bundle agenda (gerado por scripts/build-bundles.mjs, não editar) src-sha256=20811efbe6cbeaf488f36702b9f0d95a0a0a14a4ad9ebbad0ffc7c2c9a9bef6c */
+/*! Guardião Komodo — bundle agenda (gerado por scripts/build-bundles.mjs, não editar) src-sha256=f4cd98ef60671e59282ade7403bda81312be823f0f5cd8d896e014b88a537535 */
 /* cordova.js */
 /* Stub vazio para a versão web: o app Android (Capacitor/Cordova) substitui este arquivo no build. Evita 404 no navegador. */
 
@@ -2404,7 +2404,9 @@ document.addEventListener('DOMContentLoaded', async function() {
                 var typeStr = btnType ? btnType.getAttribute('data-val') : "Visita";
                 
                 if (!nomeVal || nomeVal.trim().length < 3) {
-                    alert("Nome deve conter pelo menos 3 caracteres.");
+                    showInlineMsg(modalContent, 'formError', 'Informe o nome do visitante (pelo menos 3 caracteres) para salvar.');
+                    var nomeInput = document.getElementById('idxF1'); if (nomeInput) nomeInput.focus();
+                    alert("Informe o nome do visitante (pelo menos 3 caracteres) para salvar.");
                     return;
                 }
                 
@@ -2674,7 +2676,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         if (!filtered.length) {
             var empty = document.createElement('h3');
             empty.className = 'empty-records-message';
-            empty.textContent = 'Nenhum registro para este período.';
+            empty.textContent = searchTerm ? 'Nenhum registro encontrado para \u201C' + searchTerm + '\u201D.' : 'Nenhum registro para este período.';
             container.appendChild(empty);
             return;
         }
@@ -2841,6 +2843,14 @@ document.addEventListener('DOMContentLoaded', async function() {
         }
     });
 
+
+    // Mensagem de validação visível na própria tela (alert sozinho pode passar despercebido).
+    function showInlineMsg(anchor, id, text) {
+        var el = document.getElementById(id);
+        if (!el && anchor) { el = document.createElement('p'); el.id = id; el.setAttribute('role', 'alert'); anchor.appendChild(el); }
+        if (el) el.textContent = text;
+    }
+
     // Debounce Helper
     function debounce(func, wait) {
         let timeout;
@@ -2924,7 +2934,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         var database = await loadHistory();
         var nome = quickInput.value.trim();
         var hora = document.getElementById('quickTime').value || "00:00";
-        if (!nome) { alert('Digite um nome ou selecione da lista.'); return; }
+        if (!nome) { showInlineMsg(quickAddModule, 'quickMsg', 'Digite um nome ou selecione um visitante da lista para agendar.'); quickInput.focus(); alert('Digite um nome ou selecione da lista.'); return; }
         
         var saved = quickSaved ? quickSaved.picked() : null;
         if (saved && saved._visit) saved = null;
@@ -2959,7 +2969,7 @@ document.addEventListener('DOMContentLoaded', async function() {
             quickInput.value = '';
             if (quickSaved) quickSaved.clear();
             quickAddModule.classList.remove('active');
-            alert('Registro Adicionado com Sucesso!');
+            alert(saved || found ? 'Registro Adicionado com Sucesso!' : 'Visitante não cadastrado: agendado como novo visitante. Complete o cadastro em Nova visita se precisar de mais dados.');
         } catch(err) {
             alert("Erro ao salvar: " + err.message);
         }
@@ -2993,7 +3003,7 @@ document.addEventListener('DOMContentLoaded', async function() {
             const state = window.appStore ? window.appStore.getState('visitors') : null;
             const dailyData = state ? state.dailyData : [];
             const diaAtivo = state ? state.diaAtivo : diaAtual;
-            window.PdfExportService.exportTurnReport(dailyData, diaAtivo, "EMPRESARIAL");
+            try { if (window.PdfExportService.exportTurnReport(dailyData, diaAtivo, "EMPRESARIAL")) alert("PDF do turno gerado. Verifique os downloads do aparelho."); } catch (e) { alert("Não foi possível gerar o PDF: " + e.message); }
         } else {
             alert("Módulo de PDF não carregado.");
         }
@@ -3306,8 +3316,10 @@ class PdfExportService {
     static exportTurnReport(dailyData, diaAtivo, moduleName = "RESIDENCIAL") {
         if (typeof window.jspdf === 'undefined') {
             alert('A biblioteca jsPDF não foi carregada no sistema offline.');
-            return;
+            return false;
         }
+        dailyData = Array.isArray(dailyData) ? dailyData : [];
+        diaAtivo = String(diaAtivo || '');
 
         const { jsPDF } = window.jspdf;
         const doc = new jsPDF();
@@ -3322,17 +3334,17 @@ class PdfExportService {
         const body = [];
         
         // Garante a ordenação temporal
-        const sortedData = [...dailyData].sort((a, b) => a.hora.localeCompare(b.hora));
+        const sortedData = [...dailyData].sort((a, b) => String(a.hora || '').localeCompare(String(b.hora || '')));
         
         sortedData.forEach(item => {
             const parentescoStr = item.parentesco && item.parentesco !== '-' ? ` (${item.parentesco})` : '';
             const isAlert = item.alerta ? 'SIM (RISCO)' : 'NORMAL';
             body.push([
-                item.hora, 
-                item.nome, 
-                item.unidade, 
-                item.tipo + parentescoStr, 
-                item.placa, 
+                item.hora || '-', 
+                item.nome || '-', 
+                item.unidade || '-', 
+                (item.tipo || '-') + parentescoStr, 
+                item.placa || '-', 
                 isAlert
             ]);
         });
@@ -3348,7 +3360,9 @@ class PdfExportService {
             });
         }
 
+        if (!body.length) doc.text('Nenhum registro neste turno.', 14, 44);
         doc.save(`komodo_${moduleName.toLowerCase()}_turno.pdf`);
+        return true;
     }
 
     /**
@@ -3358,8 +3372,9 @@ class PdfExportService {
     static exportAdvancedReport(dataset, reportTitle = "Relatório Geral Analítico", moduleName = "GERAL") {
         if (typeof window.jspdf === 'undefined') {
             alert('A biblioteca jsPDF não foi carregada.');
-            return;
+            return false;
         }
+        dataset = Array.isArray(dataset) ? dataset : [];
 
         const { jsPDF } = window.jspdf;
         const doc = new jsPDF('landscape'); // Landscape para caber mais dados
@@ -3427,6 +3442,7 @@ class PdfExportService {
         }
 
         doc.save(`komodo_${moduleName.toLowerCase()}_relatorio_avancado.pdf`);
+        return true;
     }
 }
 
@@ -3660,8 +3676,21 @@ class DashboardManager {
      * Calcula as métricas matemáticas e engatilha o Chart.js
      * @param {Array} dataset - Dados analíticos completos
      */
+    _summary(text) {
+        let el = document.getElementById('dashSummary');
+        if (!el) {
+            const overlay = document.getElementById('dashModalOverlay');
+            if (!overlay) return;
+            el = document.createElement('p'); el.id = 'dashSummary'; el.setAttribute('role', 'status');
+            overlay.insertBefore(el, overlay.firstChild);
+        }
+        el.textContent = text;
+    }
+
     renderDashboard(dataset) {
-        if (!dataset) return;
+        if (!Array.isArray(dataset)) { this._summary('Não foi possível carregar as métricas.'); return; }
+        if (!dataset.length) this._summary('Nenhum registro neste módulo ainda — as métricas aparecem após o primeiro cadastro.');
+        else this._summary(dataset.length + ' registro(s) no módulo ' + (this.currentModulo || '') + '.');
         
         const tiposCount = { 'Morador': 0, 'Visitante': 0, 'Prestador': 0, 'Delivery': 0, 'Outros': 0 };
         const horariosCount = { 'Manhã (06-12)': 0, 'Tarde (12-18)': 0, 'Noite (18-24)': 0 };
@@ -3785,7 +3814,7 @@ class DashboardManager {
             }
 
         } else {
-            console.warn("Chart.js não carregado. Módulo Dashboard ignorado.");
+            this._summary((dataset.length ? dataset.length + ' registro(s). ' : '') + 'Gráficos indisponíveis: biblioteca não carregada.');
         }
     }
 
@@ -3806,19 +3835,24 @@ class DashboardManager {
         // Fase 6: Ao invés de puxar apenas o dailyData do Store, busca os dados agregados globais do Repositório
         if (window.VisitorRepository) {
             try {
-                const moduloAtual = window.location.pathname.includes('index') ? 'empresarial' : 'residencial';
+                const moduloAtual = window.location.pathname.includes('residencial') ? 'residencial' : 'empresarial'; // raiz '/' e index.html = empresarial
                 this.currentGlobalData = await window.VisitorRepository.getAllByModule(moduloAtual);
                 this.currentModulo = moduloAtual;
                 this.renderDashboard(this.currentGlobalData);
             } catch (e) {
                 console.error("Erro ao carregar métricas analíticas:", e);
+                this._summary('Não foi possível carregar as métricas. Verifique a conexão e tente de novo.');
             }
+        } else {
+            this._summary('Métricas indisponíveis neste aparelho.');
+        }
         }
     }
 
     // Exporta os dados atuais do Dashboard
     async exportCurrentData() {
-        if (!this.currentGlobalData || !window.PdfExportService) return;
+        if (!window.PdfExportService) { alert('Módulo de PDF não carregado.'); return; }
+        if (!this.currentGlobalData || !this.currentGlobalData.length) { alert('Nenhum registro para exportar neste módulo.'); return; }
         if (window.KacVendor) { try { await window.KacVendor.pdf(); } catch (e) { alert('Não foi possível carregar o módulo de PDF. Verifique a conexão.'); return; } }
         window.PdfExportService.exportAdvancedReport(this.currentGlobalData, "Relatório Analítico Completo", this.currentModulo.toUpperCase());
     }
