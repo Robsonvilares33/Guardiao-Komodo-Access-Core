@@ -10,7 +10,7 @@
   function btn(cls, text) { var b = el('button', cls, text); b.type = 'button'; return b; }
   function isIOS() { return /iPad|iPhone|iPod/.test(nav.userAgent) || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1); }
   function standalone() { try { return root.matchMedia('(display-mode: standalone)').matches || nav.standalone === true; } catch (_) { return false; } }
-  function pushSupported() { return 'serviceWorker' in nav && 'PushManager' in root && 'Notification' in root; }
+  function pushSupported() { if (root.KacNative && root.KacNative.isNative()) return false; /* app usa FCM (flag desligada), não Web Push */ return 'serviceWorker' in nav && 'PushManager' in root && 'Notification' in root; }
   function deviceLabel() { var ua = nav.userAgent; var os = /Android/.test(ua) ? 'Android' : isIOS() ? 'iPhone/iPad' : /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'Aparelho';
     var br = /Edg\//.test(ua) ? 'Edge' : /SamsungBrowser/.test(ua) ? 'Samsung' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Navegador'; return os + ' (' + br + ')'; }
   function keyBytes(b64) { var s = String(b64).replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; var bin = root.atob(s); var a = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; }

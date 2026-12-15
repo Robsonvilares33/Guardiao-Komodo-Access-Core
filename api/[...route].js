@@ -1,7 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
 const KomodoDate = require('../src/core/KomodoDate.js');
-const SA = require('../lib/supabase-auth.cjs');const BILL=require('../lib/billing.cjs');const ALPR=require('../lib/alpr.cjs');const AIG=require('../lib/ai-guardrails.cjs');const AIP=require('../lib/ai-provider.cjs');const AI_RL=new Map();const ONB=require('../lib/onboarding.cjs');const VEC=require('../lib/vector-store.cjs');const VOY=require('../lib/voyage.cjs');
+const SA = require('../lib/supabase-auth.cjs');const APP=require('../lib/app-token.cjs');const BILL=require('../lib/billing.cjs');const ALPR=require('../lib/alpr.cjs');const AIG=require('../lib/ai-guardrails.cjs');const AIP=require('../lib/ai-provider.cjs');const AI_RL=new Map();const ONB=require('../lib/onboarding.cjs');const VEC=require('../lib/vector-store.cjs');const VOY=require('../lib/voyage.cjs');
 const INVITES = 'kac_invites';
 const USERS = 'komodo_tbl_usuarios';
 const VISITORS = 'komodo_acessos';
@@ -43,33 +43,128 @@ const SESSION_AAL={ok:true};
 async function sessionRowByHash(hash){
   const base=`token_hash=eq.${hash}&limit=1`;
   if(SESSION_AAL.ok){
-    try{ return await db(SESSIONS,{query:`select=user_id,expires_at,aal,komodo_tbl_usuarios(${USER_EMBED})&${base}`}); }
+    try{ return await db(SESSIONS,{query:`select=user_id,expires_at,created_at,aal,komodo_tbl_usuarios(${USER_EMBED})&${base}`}); }
     catch(e){ if(e.status===400||e.status===404||e.code==='PGRST202'){SESSION_AAL.ok=false;} else throw e; }
   }
-  const one=await embedded(SESSIONS,`select=user_id,expires_at,komodo_tbl_usuarios(${USER_EMBED})&${base}`);
-  return one!==undefined?one:await db(SESSIONS,{query:`select=user_id,expires_at&${base}`});
+  const one=await embedded(SESSIONS,`select=user_id,expires_at,created_at,komodo_tbl_usuarios(${USER_EMBED})&${base}`);
+  return one!==undefined?one:await db(SESSIONS,{query:`select=user_id,expires_at,created_at&${base}`});
 }
 async function insertSession(row){
+  const rows=Array.isArray(row)?row:[row];
   if(SESSION_AAL.ok){
-    try{ await db(SESSIONS,{method:'POST',body:[row],prefer:'return=minimal'}); return; }
+    try{ await db(SESSIONS,{method:'POST',body:rows,prefer:'return=minimal'}); return; }
     catch(e){ if(e.status===400||e.status===404||e.code==='PGRST202'){SESSION_AAL.ok=false;} else throw e; }
   }
-  const {aal: _aal, ...rest}=row; await db(SESSIONS,{method:'POST',body:[rest],prefer:'return=minimal'});
+  await db(SESSIONS,{method:'POST',body:rows.map(({aal:_aal,...rest})=>rest),prefer:'return=minimal'});
 }
-async function cookieSession(req) { const token=tokenFrom(req); if(!token)return null; const hash=sha(token);
-  const found=await sessionRowByHash(hash); const s=found?.[0];
-  if(!s||Date.parse(s.expires_at)<=Date.now()){if(s)await db(SESSIONS,{method:'DELETE',query:`token_hash=eq.${hash}`});return null;}
-  const extra={via:'cookie',expiresAt:Date.parse(s.expires_at),aal:s.aal==='aal2'?'aal2':'aal1'}; const eu=s.komodo_tbl_usuarios;
+// Linha de komodo_web_sessions -> sessão resolvida com usuário/org/papel ATUAIS (nunca do
+// cliente). Cookie e token do app compartilham esta resolução: papel, org e aal idênticos.
+async function sessionFromRow(s,extra){
+  const eu=s.komodo_tbl_usuarios;
   const sess=eu&&Array.isArray(eu.kac_memberships)?orgSession(eu,eu.kac_memberships,extra):await (async()=>{const users=await db(USERS,{query:`select=id,email,papel&id=eq.${encodeURIComponent(s.user_id)}&limit=1`}); const u=users?.[0]; return u?withOrg(u,extra):null;})();
   if(!sess) return null;
-  // A1: com o novo login ligado, sessão de cookie de admin/owner sem MFA (aal1) é restrita:
-  // só serve para concluir o vínculo em /auth/supabase/link; as demais rotas barram via mfaRequired.
+  // A1: com o novo login ligado, sessão de admin/owner sem MFA (aal1) é restrita (mfaRequired):
+  // só serve para concluir o vínculo em /auth/supabase/link; as demais rotas barram.
   if(SA.enabled()) sess.mfaRequired=SA.mfaRequired({aal:sess.aal},{appRole:sess.role,orgRole:sess.orgRole});
-  return sess; }
-// Identidade Supabase validada no GoTrue (só com o flag ligado). Exige e-mail verificado.
+  return sess;
+}
+async function cookieSession(req) { const token=tokenFrom(req); if(!token)return null; const hash=sha(token);
+  const s=(await sessionRowByHash(hash))?.[0];
+  if(!s||Date.parse(s.expires_at)<=Date.now()){if(s)await db(SESSIONS,{method:'DELETE',query:`token_hash=eq.${hash}`});return null;}
+  return sessionFromRow(s,{via:'cookie',expiresAt:Date.parse(s.expires_at),aal:s.aal==='aal2'?'aal2':'aal1'}); }
+// Token do app (Authorization: Bearer kac_at_...): mesma tabela de sessões, hash com separação
+// de domínio (lib/app-token.cjs). Expirado apaga só a própria linha — o refresh pode emitir outro.
+async function appSession(req) { const token=APP.appAccessFrom(req); if(!token)return null; const hash=APP.accessHash(token);
+  const s=(await sessionRowByHash(hash))?.[0];
+  if(!s||Date.parse(s.expires_at)<=Date.now()){if(s)await db(SESSIONS,{method:'DELETE',query:`token_hash=eq.${hash}`});return null;}
+  return sessionFromRow(s,{via:'app',expiresAt:Date.parse(s.expires_at),aal:s.aal==='aal2'?'aal2':'aal1',appFamily:s.created_at||null}); }
 async function supabaseIdentity(req){ if(!SA.enabled())return null; const t=SA.bearerFrom(req); if(!t)return null; const c=config(); const id=await SA.verifyAccessToken(t,{url:c.url,key:c.key}); return id&&id.emailVerified?id:null; }
 async function bearerSession(req){ const id=await supabaseIdentity(req); if(!id)return null; const q=`auth_user_id=eq.${encodeURIComponent(id.authUserId)}&limit=1`; const one=await embedded(USERS,`select=${USER_EMBED}&${q}`); const users=one!==undefined?one:await db(USERS,{query:`select=id,email,papel&${q}`}); const u=users?.[0]; if(!u)return null; const extra={via:'supabase',aal:id.aal}; const s=Array.isArray(u.kac_memberships)?orgSession(u,u.kac_memberships,extra):await withOrg(u,extra); s.mfaRequired=SA.mfaRequired(id,{appRole:s.role,orgRole:s.orgRole}); return s; }
-async function sessionFor(req) { return (await cookieSession(req)) || (await bearerSession(req)); }
+async function sessionFor(req) { return (await cookieSession(req)) || (await appSession(req)) || (await bearerSession(req)); }
+// ---- Tokens do app embutido (desenho completo em lib/app-token.cjs) ----
+// Emite o par access(12h)+refresh(rotativo, teto de 7 dias da família). Só os hashes, com
+// separação de domínio, são gravados — em duas linhas de komodo_web_sessions com o mesmo
+// created_at (marcador da família). Os tokens em claro só saem nesta resposta.
+async function issueAppTokens(session,familyCreatedAt){
+  const now=Date.now(); const family=familyCreatedAt||APP.familyTimestamp(now); const cap=APP.familyCapMs(family);
+  if(!cap||cap<=now)return null;
+  const accessToken=APP.newAccessToken(),refreshToken=APP.newRefreshToken();
+  const accessExp=Math.min(now+APP.ACCESS_TTL_MS,cap); const aal=session.aal==='aal2'?'aal2':'aal1';
+  await insertSession([
+    {token_hash:APP.accessHash(accessToken),user_id:session.userId,expires_at:new Date(accessExp).toISOString(),created_at:family,aal},
+    {token_hash:APP.refreshHash(refreshToken),user_id:session.userId,expires_at:new Date(cap).toISOString(),created_at:family,aal}]);
+  return {accessToken,refreshToken,tokenType:'Bearer',expiresAt:accessExp,refreshExpiresAt:cap,user:{id:session.userId,email:session.email,role:session.role||'operador'}};
+}
+async function revokeAppFamily(userId,family){
+  if(!userId||!family)return false;
+  await db(SESSIONS,{method:'DELETE',query:`user_id=eq.${encodeURIComponent(userId)}&created_at=eq.${encodeURIComponent(family)}`});
+  return true;
+}
+async function appFamilyOf(token){
+  const hash=APP.isAccessToken(token)?APP.accessHash(token):APP.isRefreshToken(token)?APP.refreshHash(token):null;
+  if(!hash)return null;
+  const row=(await sessionRowByHash(hash))?.[0];
+  return row?{userId:row.user_id,family:row.created_at||null,row}:null;
+}
+async function appTokenRoutes(req,res,route,body){
+  // Login do app: mesmo fluxo do navegador (Supabase Auth + MFA aal2 p/ admin/owner). Em vez de
+  // cookie, devolve o par de tokens. Sem MFA de admin, nada é emitido (403 mfa_required).
+  if(route==='/auth/app/session'){
+    if(req.method!=='POST')return reply(res,405,{success:false,message:'Método não permitido.'});
+    if(!SA.enabled())return reply(res,404,{success:false,message:'Rota não encontrada.'});
+    const s=await bearerSession(req);
+    if(!s){const id=await supabaseIdentity(req);return id?reply(res,403,{success:false,code:'no_company',message:'Conta sem empresa vinculada.'}):reply(res,401,{success:false,message:'Sessão inválida.'});}
+    if(s.mfaRequired)return reply(res,403,{success:false,code:'mfa_required',message:'Administradores precisam concluir o MFA.'});
+    if(!s.orgId)return reply(res,403,{success:false,code:'no_company',message:'Conta sem empresa vinculada.'});
+    const tokens=await issueAppTokens(s);
+    await audit(s,'auth.app_session',s.userId,{aal:s.aal||null},'user');
+    return reply(res,200,{success:true,data:tokens});
+  }
+  // Refresh rotativo: cada uso aposenta o refresh apresentado (tombstone) e emite um par novo
+  // na mesma família. Reuso de refresh aposentado revoga a família inteira.
+  if(route==='/auth/app/refresh'){
+    if(req.method!=='POST')return reply(res,405,{success:false,message:'Método não permitido.'});
+    if(!(await rateHit('appref:'+sha(clientIp(req)).slice(0,40),900,30,Date.now(),{failClosed:true})))return reply(res,429,{success:false,code:'rate_limited',message:'Muitas tentativas. Aguarde alguns minutos.'});
+    const token=APP.isRefreshToken(body.refreshToken)?body.refreshToken:APP.appRefreshFrom(req);
+    if(!token)return reply(res,401,{success:false,code:'refresh_invalid',message:'Sessão do app inválida. Entre novamente.'});
+    const hash=APP.refreshHash(token); const row=(await sessionRowByHash(hash))?.[0];
+    if(!row)return reply(res,401,{success:false,code:'refresh_invalid',message:'Sessão do app inválida. Entre novamente.'});
+    const state=APP.refreshState(row);
+    if(state==='tombstone'){
+      const sess=await sessionFromRow(row,{via:'app',aal:row.aal==='aal2'?'aal2':'aal1'}).catch(()=>null);
+      await revokeAppFamily(row.user_id,row.created_at);
+      if(sess?.orgId)await audit(sess,'auth.app_refresh_reuse',sess.userId,{},'user');
+      return reply(res,401,{success:false,code:'refresh_reuse_detected',message:'Sessão do app revogada por segurança. Entre novamente.'});
+    }
+    if(state==='expired'){await revokeAppFamily(row.user_id,row.created_at);return reply(res,401,{success:false,code:'refresh_expired',message:'Sessão do app expirada. Entre novamente.'});}
+    const session=await sessionFromRow(row,{via:'app',expiresAt:Date.parse(row.expires_at),aal:row.aal==='aal2'?'aal2':'aal1',appFamily:row.created_at||null});
+    if(!session)return reply(res,401,{success:false,code:'refresh_invalid',message:'Sessão do app inválida. Entre novamente.'});
+    if(session.mfaRequired||!session.orgId){await revokeAppFamily(row.user_id,row.created_at);return reply(res,403,{success:false,code:session.mfaRequired?'mfa_required':'no_company',message:session.mfaRequired?'Administradores precisam concluir o MFA.':'Conta sem empresa vinculada.'});}
+    // Reivindicação atômica: só quem transforma o refresh ativo em tombstone pode rotacionar.
+    // Perder a corrida (0 linhas) é tratado como reuso e revoga a família.
+    const cap=APP.familyCapMs(row.created_at);
+    const claimed=await db(SESSIONS,{method:'PATCH',query:`token_hash=eq.${hash}&expires_at=eq.${encodeURIComponent(row.expires_at)}`,body:{expires_at:new Date(cap+APP.TOMBSTONE_OFFSET_MS).toISOString()},prefer:'return=representation'});
+    if(!claimed?.length){await revokeAppFamily(row.user_id,row.created_at);return reply(res,401,{success:false,code:'refresh_reuse_detected',message:'Sessão do app revogada por segurança. Entre novamente.'});}
+    const tokens=await issueAppTokens(session,row.created_at);
+    if(!tokens){await revokeAppFamily(row.user_id,row.created_at);return reply(res,401,{success:false,code:'refresh_expired',message:'Sessão do app expirada. Entre novamente.'});}
+    await audit(session,'auth.app_refresh',session.userId,{aal:session.aal||null},'user');
+    return reply(res,200,{success:true,data:tokens});
+  }
+  // Logout do app: revoga a família inteira (access+refresh). Idempotente e sem vazar se o
+  // token existia. Aceita refreshToken/accessToken no corpo ou Bearer (kac_at_/kac_rt_).
+  if(route==='/auth/app/logout'){
+    if(req.method!=='POST')return reply(res,405,{success:false,message:'Método não permitido.'});
+    const candidates=[body.refreshToken,body.accessToken,APP.bearerFrom(req)].filter(t=>APP.isAccessToken(t)||APP.isRefreshToken(t));
+    let revoked=false;
+    for(const token of candidates){
+      const fam=await appFamilyOf(token); if(!fam)continue;
+      const sess=await sessionFromRow(fam.row,{via:'app',aal:fam.row.aal==='aal2'?'aal2':'aal1'}).catch(()=>null);
+      if(await revokeAppFamily(fam.userId,fam.family)){revoked=true;if(sess?.orgId)await audit(sess,'auth.app_logout',sess.userId,{},'user');}
+    }
+    return reply(res,200,{success:true,data:{loggedOut:true,revoked}});
+  }
+  return reply(res,404,{success:false,message:'Rota não encontrada.'});
+}
 // Trilha de auditoria (escopo: org da sessão). Falha de auditoria é registrada no log do servidor e não desfaz a operação.
 async function audit(session,action,entityId,meta={},entity='visit'){try{await db(AUDIT,{method:'POST',body:[{organization_id:session.orgId,actor_user_id:session.userId,action,entity,entity_id:entityId,meta}],prefer:'return=minimal'});}catch(e){console.error('Komodo audit error:',e.status||e.message);}}
 // A1: com o novo login ligado, admin/owner JÁ VINCULADO não entra só com senha (MFA obrigatório).
@@ -91,7 +186,20 @@ async function legacyAdmin(u){if(u.papel==='admin')return true;const m=await db(
 // same-site) ou chamada servidor→servidor sem cookie de sessão (ex.: webhook, autenticado por HMAC).
 const WRITE_METHODS=new Set(['POST','PUT','PATCH','DELETE']);
 function allowedHosts(req){const hosts=new Set();const h=String(req.headers?.host||'').split(',')[0].trim().toLowerCase();if(h)hosts.add(h);try{const u=new URL(String(process.env.KAC_PUBLIC_URL||''));if(/^https?:$/.test(u.protocol)&&u.host)hosts.add(u.host.toLowerCase());}catch{}return hosts;}
-function sameOrigin(req){const h=req.headers||{};const sfs=String(h['sec-fetch-site']||'').toLowerCase();if(sfs==='cross-site')return false;const o=h.origin;if(o!==undefined&&o!==''){let host;try{host=new URL(String(o)).host.toLowerCase();}catch{return false;}return allowedHosts(req).has(host);}if(sfs==='same-origin'||sfs==='same-site')return true;return !String(h.cookie||'').includes('kac_session=');}
+// App embutido: escrita de origem exata do app (https://localhost, capacitor://localhost) com
+// Authorization: Bearer é aceita — Bearer não é credencial ambiente (não acompanha requisição
+// cross-site sozinho e exige preflight), então não há CSRF a barrar aqui; a VALIDADE do token é
+// conferida pela rota (sessionFor/refresh) antes de qualquer mutação. Refresh/logout do app
+// têm a credencial no corpo/Bearer (também não ambiente) e são aceitos da origem do app mesmo
+// sem Authorization. Cookie sozinho vindo da origem do app NÃO passa: segue a regra de baixo.
+function sameOrigin(req,route){const h=req.headers||{};
+  if(APP.isAppOrigin(req)){
+    // Login do app é Supabase+MFA (/auth/app/session); senha legada/bootstrap não entram pelo
+    // canal do app — Bearer ali seria só enfeite para furar o portão de origem.
+    if(route==='/auth/login'||route==='/auth/bootstrap')return false;
+    return Boolean(APP.bearerFrom(req))||route==='/auth/app/refresh'||route==='/auth/app/logout';
+  }
+  const sfs=String(h['sec-fetch-site']||'').toLowerCase();if(sfs==='cross-site')return false;const o=h.origin;if(o!==undefined&&o!==''){let host;try{host=new URL(String(o)).host.toLowerCase();}catch{return false;}return allowedHosts(req).has(host);}if(sfs==='same-origin'||sfs==='same-site')return true;return !String(h.cookie||'').includes('kac_session=');}
 // Achados 10/11 + M2: limite compartilhado entre instâncias (tabela + RPC atômica da migration 011,
 // já aplicada). Se a RPC estiver indisponível, rotas sensíveis (opts.failClosed) negam em vez de
 // degradar para o contador em memória por instância — que é furável distribuindo entre instâncias.
@@ -245,13 +353,14 @@ async function phaseC(req,res,route,body){
 }
 module.exports=async function handler(req,res){
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Cache-Control','no-store');res.setHeader('Pragma','no-cache');res.setHeader('Strict-Transport-Security','max-age=31536000; includeSubDomains');res.setHeader('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+  for(const [k,v] of Object.entries(APP.corsHeaders(req)))res.setHeader(k,v);
   if(req.method==='OPTIONS'){res.setHeader('Allow','GET,POST,PUT,DELETE,OPTIONS');return reply(res,204,{});}
-  if(WRITE_METHODS.has(req.method)&&!sameOrigin(req))return reply(res,403,{success:false,code:'bad_origin',message:'Origem não permitida.'});
   const part=req.query?.route;const routeValue=Array.isArray(part)?part.join('/'):String(part||'');const route='/'+routeValue.replace(/^\/+|\/+$/g,'');const body=bodyOf(req);
+  if(WRITE_METHODS.has(req.method)&&!sameOrigin(req,route))return reply(res,403,{success:false,code:'bad_origin',message:'Origem não permitida.'});
   try{
     if(req.method==='GET'&&route==='/health')return reply(res,200,{success:true,data:{status:'online',service:'komodo-access-api',timestamp:new Date().toISOString()}});
     // Retoma a sessão de cookie (HttpOnly) numa aba nova: devolve só id/e-mail/papel e validade, nunca o token.
-    if(route==='/auth/sessao'){if(req.method!=='GET')return reply(res,405,{success:false,message:'Método não permitido.'});const cs=await cookieSession(req);if(!cs)return reply(res,401,{success:false,message:'Sem sessão.'});return reply(res,200,{success:true,data:{expiresAt:cs.expiresAt,user:{id:cs.userId,email:cs.email,role:cs.role}}});}
+    if(route==='/auth/sessao'){if(req.method!=='GET')return reply(res,405,{success:false,message:'Método não permitido.'});const cs=(await cookieSession(req))||(await appSession(req));if(!cs)return reply(res,401,{success:false,message:'Sem sessão.'});return reply(res,200,{success:true,data:{expiresAt:cs.expiresAt,user:{id:cs.userId,email:cs.email,role:cs.role}}});}
     if(req.method==='GET'&&route==='/auth/status'){config();
       /* B2: sem enumerar a existência de admin. A resposta pública é sempre hasAdmin:true, sem
          consultar o banco; o valor real só sai para quem apresenta o segredo de bootstrap no
@@ -264,7 +373,8 @@ module.exports=async function handler(req,res){
       const users=await db(USERS,{query:'select=id&limit=1'});return reply(res,200,{success:true,data:{hasAdmin:Boolean(users?.length)}});}
     if(req.method==='POST'&&route==='/auth/bootstrap'){const configured=String(process.env.KAC_BOOTSTRAP_SECRET||'');const supplied=String(body.bootstrapSecret||'');if(configured.length<32)return reply(res,403,{success:false,message:'Código de configuração inválido.'});/* M1: único endpoint privilegiado sem limite — 5 tentativas/15 min por IP, fail-closed; tentativas com segredo errado contam */if(!(await rateHit('boot:'+sha(clientIp(req)).slice(0,40),900,5,Date.now(),{failClosed:true})))return reply(res,429,{success:false,message:'Muitas tentativas. Aguarde 15 minutos.'});if(!safeHexEqual(sha(supplied),sha(configured)))return reply(res,403,{success:false,message:'Código de configuração inválido.'});const email=clean(body.email,254).toLowerCase();const password=String(body.password||'');if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||password.length<12||password.length>256)return reply(res,422,{success:false,message:'Informe e-mail válido e senha com pelo menos 12 caracteres.'});const salt=crypto.randomBytes(16).toString('hex');const result=await db('rpc/komodo_bootstrap_admin_atomic',{method:'POST',body:{p_id:'user_'+crypto.randomUUID(),p_email:email,p_salt:salt,p_hash:await passwordHash(password,salt),p_criado_em:new Date().toISOString()}});const outcome=Array.isArray(result)?result[0]:result;if(outcome==='already_initialized'||outcome?.komodo_bootstrap_admin_atomic==='already_initialized')return reply(res,409,{success:false,message:'A configuração inicial já foi concluída ou o e-mail já existe.'});if(outcome!=='created'&&outcome?.komodo_bootstrap_admin_atomic!=='created')throw new Error('BOOTSTRAP_RPC_UNEXPECTED');return reply(res,201,{success:true,message:'Administrador criado.'});}
     if(req.method==='POST'&&route==='/auth/login'){const ip=clientIp(req);const email0=clean(body.email,254).toLowerCase();/* achado 11: IP desconhecido não cai num balde único de todos; vira balde por e-mail */const allowed=await db('rpc/komodo_consume_login_attempt_atomic',{method:'POST',body:{p_id:crypto.randomUUID(),p_ip_hash:sha(ip==='unknown'?'unknown|'+email0:ip),p_now:new Date().toISOString()}});const permitted=typeof allowed==='boolean'?allowed:Array.isArray(allowed)?allowed[0]?.komodo_consume_login_attempt_atomic:allowed?.komodo_consume_login_attempt_atomic;if(permitted!==true)return reply(res,429,{success:false,message:'Muitas tentativas. Aguarde 15 minutos.'});if(email0&&!(await rateHit('login:'+sha(email0).slice(0,40),900,10,Date.now(),{failClosed:true})))return reply(res,429,{success:false,message:'Muitas tentativas. Aguarde 15 minutos.'});const email=clean(body.email,254).toLowerCase();const password=String(body.password||'');if(!email||!password||password.length>256)return reply(res,401,{success:false,message:'Credenciais inválidas.'});const rows=await db(USERS,{query:`select=id,email,salt,hash,papel,auth_user_id&email=eq.${encodeURIComponent(email)}&limit=1`});const user=rows?.[0];const candidate=await passwordHash(password,user?.salt||'00000000000000000000000000000000');if(!user||!safeHexEqual(candidate,user.hash))return reply(res,401,{success:false,message:'Credenciais inválidas.'});if(SA.enabled()&&(user.auth_user_id||adminPasswordCutoffPassed())&&await legacyAdmin(user))return reply(res,403,{success:false,code:'use_new_login',message:'Administradores entram pelo novo login (Google ou e-mail) com verificação em duas etapas.'});const token=crypto.randomBytes(32).toString('base64url');const expires=new Date(Date.now()+TTL).toISOString();await insertSession({token_hash:sha(token),user_id:user.id,expires_at:expires,aal:'aal1'});return reply(res,200,{success:true,data:{expiresAt:Date.parse(expires),user:{id:user.id,email:user.email,role:user.papel||'operador'}}},{'Set-Cookie':cookie(token,TTL/1000)});}
-    if(req.method==='POST'&&route==='/auth/logout'){const token=tokenFrom(req);if(token)await db(SESSIONS,{method:'DELETE',query:`token_hash=eq.${sha(token)}`});return reply(res,200,{success:true,data:{loggedOut:true}},{'Set-Cookie':cookie('',0)});}
+    if(req.method==='POST'&&route==='/auth/logout'){const token=tokenFrom(req);if(token)await db(SESSIONS,{method:'DELETE',query:`token_hash=eq.${sha(token)}`});const appTok=APP.bearerFrom(req);if(appTok&&(APP.isAccessToken(appTok)||APP.isRefreshToken(appTok))){const fam=await appFamilyOf(appTok);if(fam)await revokeAppFamily(fam.userId,fam.family);}return reply(res,200,{success:true,data:{loggedOut:true}},{'Set-Cookie':cookie('',0)});}
+    if(route.startsWith('/auth/app/'))return await appTokenRoutes(req,res,route,body);
     if(route.startsWith('/auth/supabase/')||route==='/convites'||route.startsWith('/convites/')){if(!SA.enabled())return reply(res,404,{success:false,message:'Rota não encontrada.'});return await phaseC(req,res,route,body);}
     if(route==='/admin'||route.startsWith('/admin/')){if(!SA.enabled())return reply(res,404,{success:false,message:'Rota não encontrada.'});return await ADMIN(req,res,route,body,req.query||{});}
     if(route==='/alpr'||route.startsWith('/alpr/')){if(!ALPR.enabled())return reply(res,404,{success:false,message:'Rota não encontrada.'});const s=await sessionFor(req);if(!s)return reply(res,401,{success:false,message:'Autenticação necessária.'});if(s.mfaRequired)return reply(res,403,{success:false,code:'mfa_required',message:'Conclua o MFA.'});if(!s.orgId)return reply(res,403,{success:false,message:'Usuário sem organização vinculada.'});
@@ -284,7 +394,7 @@ module.exports=async function handler(req,res){
       if(req.method==='GET'&&route==='/billing/seats'){const rows=await db(MEMBERS,{query:`select=user_id&organization_id=eq.${s.orgId}`});const planId=await orgPlanId(s.orgId);return reply(res,200,{success:true,data:{seats:(rows||[]).length,plan:planId,check:BILL.seatCheck(planId,(rows||[]).length,0)}});}
       return reply(res,404,{success:false,message:'Rota não encontrada.'});}
     const visitorRoute=route==='/visitantes'||route.startsWith('/visitantes/')||route==='/visitantes-salvos'||route.startsWith('/visitantes-salvos/')||route==='/convites-visita'||route.startsWith('/convites-visita/')||route==='/avisos'||route.startsWith('/avisos/');const aiRoute=route==='/ai/chat'||route==='/ai/analyze'||route==='/ai/search';const orgRoute=route==='/organizacao';if(!['GET','POST','PUT','DELETE'].includes(req.method)||(!visitorRoute&&!aiRoute&&!orgRoute))return reply(res,404,{success:false,message:'Rota não encontrada.'});
-    const session=await sessionFor(req);if(!session)return reply(res,401,{success:false,message:'Autenticação necessária.'},{'Set-Cookie':cookie('',0)});
+    const session=await sessionFor(req);if(!session)return reply(res,401,{success:false,message:'Autenticação necessária.'},tokenFrom(req)?{'Set-Cookie':cookie('',0)}:{});
     if(session.mfaRequired)return reply(res,403,{success:false,code:'mfa_required',message:'Administradores precisam concluir a verificação em duas etapas (MFA).'});
     // Tenancy: toda consulta/escrita é limitada à organização do usuário (resolvida no servidor; nunca vem do cliente).
     if(!session.orgId)return reply(res,403,{success:false,message:'Usuário sem organização vinculada.'});const ORG=`organization_id=eq.${session.orgId}`;
@@ -344,6 +454,7 @@ module.exports=async function handler(req,res){
 const SAVED=require('../lib/saved-visitors.cjs').createSaved({db,reply,audit,clean,safeSearch});
 const ALERTS=require('../lib/arrival-alerts.cjs').createAlerts({db,reply,audit,rateHit:(...a)=>rateHit(...a)});
 const INV=require('../lib/visit-invites.cjs').createInvites({db,reply,audit,clean,rateHit:(...a)=>rateHit(...a),clientIp:(r)=>clientIp(r),hostFor:(s,w)=>ALERTS.hostFor(s,w),planCheck:(sess)=>planLimitError(sess,'visit'),onVisitCreated:(orgId,visitId)=>indexVisitById(orgId,visitId)});
-const ADMIN=require('../lib/admin-api.cjs').createAdmin({db,reply,audit,bearerSession,ONB,clean,rateHit:(...a)=>rateHit(...a)});
+// Admin aceita Bearer Supabase ou do app (ambos exigem aal2 no guard); cookie nunca entra aqui.
+const ADMIN=require('../lib/admin-api.cjs').createAdmin({db,reply,audit,bearerSession:async(req)=>(await appSession(req))||(await bearerSession(req)),ONB,clean,rateHit:(...a)=>rateHit(...a)});
 module.exports.clientIp=clientIp;
-module.exports.safeSearch=safeSearch;module.exports.rateHit=rateHit;module.exports._rl=RL_DB;module.exports.sameOrigin=sameOrigin;module.exports._embed=EMBED;module.exports.sessionFor=sessionFor;module.exports.canDeleteVisit=canDeleteVisit;module.exports.canChangeVisit=canChangeVisit;module.exports._vecHook=VEC_HOOK;module.exports._mergeChatContext=mergeChatContext;module.exports._parseChatPeriod=parseChatPeriod;
+module.exports.safeSearch=safeSearch;module.exports.rateHit=rateHit;module.exports._rl=RL_DB;module.exports.sameOrigin=sameOrigin;module.exports._embed=EMBED;module.exports.sessionFor=sessionFor;module.exports.appSession=appSession;module.exports.canDeleteVisit=canDeleteVisit;module.exports.canChangeVisit=canChangeVisit;module.exports._vecHook=VEC_HOOK;module.exports._mergeChatContext=mergeChatContext;module.exports._parseChatPeriod=parseChatPeriod;

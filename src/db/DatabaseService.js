@@ -37,8 +37,10 @@ class DatabaseService {
     return this._enqueue(async () => {
       if (this.isReady) return;
       try {
-        if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.CapacitorSQLite) {
-          this.sqlite = window.Capacitor.Plugins.CapacitorSQLite;
+        const plugins = (window.Capacitor && window.Capacitor.Plugins) || {};
+        const sqlitePlugin = plugins.CapacitorSQLite || plugins.KacNativeSqlite;
+        if (sqlitePlugin) {
+          this.sqlite = sqlitePlugin;
           
           try {
             await this.sqlite.createConnection({
@@ -97,6 +99,10 @@ class DatabaseService {
         hash TEXT NOT NULL,
         papel TEXT DEFAULT 'operador',
         criado_em TEXT
+      );
+      CREATE TABLE IF NOT EXISTS kac_kv (
+        k TEXT PRIMARY KEY,
+        v TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS sys_logs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -195,6 +201,29 @@ class DatabaseService {
           return arr;
       }
     });
+  }
+
+  // --- KV cifrado do OfflineSync (valores já vêm cifrados de lá) ---
+  hasSqlite() {
+    const plugins = (window.Capacitor && window.Capacitor.Plugins) || {};
+    return Boolean(this.sqlite || plugins.CapacitorSQLite || plugins.KacNativeSqlite);
+  }
+  async kvGet(k) {
+    if (!this.isReady) await this.init();
+    if (!this.sqlite) return undefined;
+    const rows = await this.query('SELECT v FROM kac_kv WHERE k = ?', [k]);
+    return rows && rows[0] ? rows[0].v : undefined;
+  }
+  async kvSet(k, v) {
+    if (!this.isReady) await this.init();
+    if (!this.sqlite) return;
+    return this._enqueue(async () => { await this.db.run({ statement: 'INSERT INTO kac_kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', values: [k, String(v)] }); });
+  }
+  async kvDel(k) { if (!this.isReady) await this.init(); if (!this.sqlite) return; return this._enqueue(async () => { await this.db.run({ statement: 'DELETE FROM kac_kv WHERE k = ?', values: [k] }); }); }
+  async kvClear() {
+    if (!this.isReady) await this.init();
+    if (!this.sqlite) return;
+    return this._enqueue(async () => { await this.db.run({ statement: 'DELETE FROM kac_kv', values: [] }); });
   }
 }
 

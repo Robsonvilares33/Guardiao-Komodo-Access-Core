@@ -1,19 +1,24 @@
-﻿/**
- * AuthService — backend no desktop local; autenticação local no Capacitor.
- * O servidor é a autoridade para as sessões do desktop. O modo local permanece
- * para o Android/offline e não é usado para autorizar chamadas ao backend.
+/**
+ * AuthService — web: cookie de sessão do servidor (inalterado).
+ * App nativo: login emite Bearer (~12 h) + refresh rotativo guardados no aparelho
+ * (KacNative.tokens), MFA exigido; logout revoga e limpa tudo do aparelho.
+ * Contrato completo em src/services/NativeApp.js.
  */
 class AuthService {
   constructor() {
     this.SESSION_KEY = 'komodo_session';
     this.SESSION_TTL_MS = 12 * 60 * 60 * 1000;
     // Old desktop bearer tokens are no longer accepted; purge only the obsolete desktop key.
-    if (this.isRemoteMode()) {
+    // No app a sessão fica no localStorage do WebView: não purgar.
+    if (this.isRemoteMode() && !this.isNative()) {
       try { localStorage.removeItem(this.SESSION_KEY); } catch {}
     }
   }
 
+  isNative() { return Boolean(window.KacNative && window.KacNative.isNative()); }
+
   isRemoteMode() {
+    if (this.isNative()) return true;
     const loc = window.location;
     const hostedHttps = loc.protocol === 'https:' &&
       loc.hostname !== 'localhost' && loc.hostname !== '127.0.0.1';
@@ -72,19 +77,21 @@ class AuthService {
     return true;
   }
 
-  async login(email, password) {
+  async login(email, password, mfaCode) {
     const cleanEmail = String(email || '').trim().toLowerCase();
     const cleanPassword = String(password || '');
     if (this.isRemoteMode()) {
-      const data = await window.apiService.post('/auth/login', { email: cleanEmail, password: cleanPassword });
-      const session = {
-        userId: data.user.id,
-        email: data.user.email,
-        role: data.user.role,
-        expiresAt: data.expiresAt
-      };
-      sessionStorage.setItem(this.SESSION_KEY, JSON.stringify(session));
-      return session;
+      const body = { email: cleanEmail, password: cleanPassword };
+      if (mfaCode) body.mfaCode = String(mfaCode).trim();
+      let data;
+      try { data = await window.apiService.post('/auth/login', body); }
+      catch (e) {
+        // MFA exigido no app: quem chama pede o código e tenta de novo com mfaCode
+        // (ou verifyMfa(challenge, code) quando o servidor manda challenge).
+        if (e && (e.code === 'mfa_required' || e.code === 'mfa_challenge')) { e.mfaRequired = true; e.challenge = e.data && e.data.challenge; }
+        throw e;
+      }
+      return this._adoptSession(data);
     }
 
     const rows = await window.dbService.query('SELECT * FROM komodo_tbl_usuarios WHERE email = ?', [cleanEmail]);
@@ -97,9 +104,32 @@ class AuthService {
     return session;
   }
 
+  async _adoptSession(data) {
+    const session = {
+      userId: data.user.id,
+      email: data.user.email,
+      role: data.user.role,
+      expiresAt: data.expiresAt || (Date.now() + this.SESSION_TTL_MS)
+    };
+    if (this.isNative()) {
+      if (!data.accessToken || !data.refreshToken) throw new Error('Este login não emite sessão do app. Use o novo login (auth.html) com MFA.');
+      await window.KacNative.tokens.save(data);
+      localStorage.setItem(this.SESSION_KEY, JSON.stringify(session));
+    } else {
+      sessionStorage.setItem(this.SESSION_KEY, JSON.stringify(session));
+    }
+    return session;
+  }
+
+  // Segunda etapa do MFA quando o servidor devolve challenge no login.
+  async verifyMfa(challenge, code) {
+    const data = await window.apiService.post('/auth/mfa/verify', { challenge, code: String(code || '').trim() });
+    return this._adoptSession(data);
+  }
+
   getSession() {
     try {
-      const storage = this.isRemoteMode() ? sessionStorage : localStorage;
+      const storage = (this.isRemoteMode() && !this.isNative()) ? sessionStorage : localStorage;
       const raw = storage.getItem(this.SESSION_KEY);
       if (!raw) return null;
       const session = JSON.parse(raw);
@@ -114,14 +144,20 @@ class AuthService {
 
   logout() {
     try { if (window.komodoOffline) window.komodoOffline.clear().catch(() => {}); } catch (_) {} // achado 4: nada fica no aparelho após sair
+    try { if (window.kacSync) window.kacSync.clear().catch(() => {}); } catch (_) {}
+    try { if (window.KacPlatePhoto) window.KacPlatePhoto.clear(); } catch (_) {}
     const session = this.getSession();
     if (this.isRemoteMode() && session && window.apiService) {
       // Inicia a revogação antes de apagar o token local.
-      const pending = window.apiService.post('/auth/logout', {}).catch(() => null);
+      const body = this.isNative() ? { refreshToken: window.KacNative.tokens.refresh() } : {};
+      const pending = window.apiService.post(this.isNative() ? '/auth/app/logout' : '/auth/logout', body).catch(() => null)
+        .then(async () => { if (this.isNative()) await window.KacNative.tokens.clear(); });
       sessionStorage.removeItem(this.SESSION_KEY);
+      localStorage.removeItem(this.SESSION_KEY);
       return pending;
     }
     localStorage.removeItem(this.SESSION_KEY);
+    if (this.isNative()) return window.KacNative.tokens.clear();
     return Promise.resolve();
   }
 

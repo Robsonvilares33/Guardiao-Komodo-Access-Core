@@ -1,4 +1,4 @@
-/*! Guardião Komodo — bundle agenda (gerado por scripts/build-bundles.mjs, não editar) src-sha256=46ca1be92675fc4636269f6b253d2c28c904a9c5873d5f57869c696a4596540f */
+/*! Guardião Komodo — bundle agenda (gerado por scripts/build-bundles.mjs, não editar) src-sha256=55f493a7ac2023ae525f1aeb6be397e8c4a1b3109e42e44cd4bc7d6685da6119 */
 /* cordova.js */
 /* Stub vazio para a versão web: o app Android (Capacitor/Cordova) substitui este arquivo no build. Evita 404 no navegador. */
 
@@ -216,6 +216,19 @@ class ValidationManager {
         };
     }
     
+    static normalizePlate(placa) {
+        return String(placa || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 7);
+    }
+
+    // Máscara de digitação: antiga AAA-1234 (hífen após 3 letras + 4 dígitos);
+    // Mercosul AAA1A23 sem hífen. Parcial mantém o que já dá para formatar.
+    static formatPlate(placa) {
+        const clean = this.normalizePlate(placa);
+        if (/^[A-Z]{3}[0-9]{4}$/.test(clean)) return clean.slice(0, 3) + '-' + clean.slice(3);
+        if (clean.length > 3 && /^[A-Z]{3}[0-9]+$/.test(clean)) return clean.slice(0, 3) + '-' + clean.slice(3);
+        return clean;
+    }
+
     static isValidMercosulOrOld(placa) {
         const clean = placa.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
         if (clean.length !== 7) return false;
@@ -268,22 +281,155 @@ class AiProviderFactory {
 window.AiProviderFactory = AiProviderFactory;
 
 ;
+/* src/services/NativeApp.js */
+/**
+ * NativeApp — constantes e detecção do app Android (Capacitor), num único lugar.
+ *
+ * CONTRATO ASSUMIDO COM O SERVIDOR (frente paralela; se divergir, ajustar SÓ aqui):
+ * - API absoluta do app: https://guardiao-komodo-access-core.vercel.app/api
+ *   (web continua relativa '/api' + cookie de sessão, sem nenhuma mudança).
+ * - Origens do app liberadas no CORS: https://localhost e capacitor://localhost.
+ * - Login do app: mesmo fluxo do navegador (Supabase Auth em auth.html + MFA
+ *   aal2 p/ admin/owner); com a sessão Supabase, POST /auth/app/session
+ *   (Bearer Supabase) → data {user:{id,email,role}, expiresAt, accessToken
+ *   (Bearer ~12 h), refreshToken, refreshExpiresAt (teto 7 dias da família)}.
+ *   Sem MFA de admin: 403 code 'mfa_required', nada é emitido.
+ * - Refresh rotativo: POST /auth/app/refresh {refreshToken} → novo par;
+ *   reuso de refresh aposentado revoga a família (401 refresh_reuse_detected).
+ * - Logout: POST /auth/app/logout {refreshToken}; revoga a família inteira.
+ * - Chamadas do app levam header 'X-Kac-Client: android' (informativo).
+ * - Criação de visita idempotente por clientId (fila offline pode reenviar):
+ *   POST /visitantes {..., clientId}. Edição offline: PUT /visitantes/:id.
+ *   Conflito de edição/status: HTTP 409 (servidor vence; app audita local).
+ * - Foto da placa (opcional): campo fotoPlaca (data URL JPEG) no POST /visitantes;
+ *   se o servidor recusar (400/413/422), o app reenvia sem a foto e a guarda local.
+ * - Push FCM (flag desligada): POST /push/register {token, platform:'android'}.
+ *
+ * Plugins nativos detectados quando presentes (nenhum é obrigatório p/ abrir):
+ * Preferences (tokens), Camera (foto), CapacitorSQLite/KacNativeSqlite (offline),
+ * PushNotifications (FCM, atrás da flag). Sem plugin, há fallback web equivalente.
+ */
+(function (root) {
+  'use strict';
+  var CONFIG = {
+    apiBaseNative: 'https://guardiao-komodo-access-core.vercel.app/api',
+    apiBaseWeb: '/api',
+    clientHeader: 'android',
+    accessTokenKey: 'kac_access_token',
+    refreshTokenKey: 'kac_refresh_token',
+    pushEnabled: false, // FCM atrás de flag: ligar só com google-services.json + servidor prontos
+    photoField: 'fotoPlaca',
+    photoMaxBytes: 350 * 1024
+  };
+  function cap() { return root.Capacitor || null; }
+  function plugin(name) { var c = cap(); return (c && c.Plugins && c.Plugins[name]) || null; }
+  function isNative() {
+    var c = cap();
+    if (c && typeof c.isNativePlatform === 'function') { try { return !!c.isNativePlatform(); } catch (_) {} }
+    var l = root.location || {};
+    // Origens servidas pelo Capacitor (androidScheme https / esquema capacitor).
+    return (l.protocol === 'https:' && l.hostname === 'localhost') || l.protocol === 'capacitor:';
+  }
+  function apiBase() { return isNative() ? CONFIG.apiBaseNative : CONFIG.apiBaseWeb; }
+
+  // Tokens: Preferences do aparelho quando presente; senão localStorage do WebView
+  // (privado do app). Cache em memória p/ header síncrono; ready() hidrata no boot.
+  var mem = { access: null, refresh: null }, hydrated = null;
+  function lsGet(k) { try { return root.localStorage.getItem(k); } catch (_) { return null; } }
+  function lsSet(k, v) { try { if (v) root.localStorage.setItem(k, v); else root.localStorage.removeItem(k); } catch (_) {} }
+  function ready() {
+    if (!isNative()) return Promise.resolve();
+    if (!hydrated) hydrated = (async function () {
+      mem.access = lsGet(CONFIG.accessTokenKey); mem.refresh = lsGet(CONFIG.refreshTokenKey);
+      var p = plugin('Preferences');
+      if (p && p.get) {
+        try {
+          var a = await p.get({ key: CONFIG.accessTokenKey }), r = await p.get({ key: CONFIG.refreshTokenKey });
+          if (a && a.value) mem.access = a.value;
+          if (r && r.value) mem.refresh = r.value;
+        } catch (_) {}
+      }
+    })();
+    return hydrated;
+  }
+  async function persist() {
+    lsSet(CONFIG.accessTokenKey, mem.access); lsSet(CONFIG.refreshTokenKey, mem.refresh);
+    var p = plugin('Preferences');
+    if (p && p.set) {
+      try {
+        if (mem.access) await p.set({ key: CONFIG.accessTokenKey, value: mem.access }); else if (p.remove) await p.remove({ key: CONFIG.accessTokenKey });
+        if (mem.refresh) await p.set({ key: CONFIG.refreshTokenKey, value: mem.refresh }); else if (p.remove) await p.remove({ key: CONFIG.refreshTokenKey });
+      } catch (_) {}
+    }
+  }
+  var tokens = {
+    ready: ready,
+    access: function () { return mem.access || lsGet(CONFIG.accessTokenKey); },
+    refresh: function () { return mem.refresh || lsGet(CONFIG.refreshTokenKey); },
+    save: function (pair) {
+      if (!pair) return Promise.resolve();
+      if (pair.accessToken || pair.token) mem.access = pair.accessToken || pair.token;
+      if (pair.refreshToken) mem.refresh = pair.refreshToken;
+      return persist();
+    },
+    clear: function () { mem.access = null; mem.refresh = null; return persist(); }
+  };
+  async function adoptAppSession(data) { // pós /auth/app/session: tokens + marcador de sessão no aparelho
+    await tokens.save(data);
+    try { root.localStorage.setItem('komodo_session', JSON.stringify({ userId: data.user.id, email: data.user.email, role: data.user.role, expiresAt: data.expiresAt })); } catch (_) {}
+  }
+  root.KacNative = { config: CONFIG, isNative: isNative, apiBase: apiBase, plugin: plugin, tokens: tokens, adoptAppSession: adoptAppSession };
+  if (isNative()) ready();
+})(typeof window !== 'undefined' ? window : globalThis);
+
+;
 /* src/services/ApiService.js */
-﻿/**
- * ApiService — API local do backend.
- * As rotas protegidas recebem o token de sessão emitido pelo servidor.
+/**
+ * ApiService — API do backend.
+ * Web: base relativa '/api' + cookie de sessão (inalterado).
+ * App nativo (KacNative): base absoluta, Bearer do armazenamento do aparelho,
+ * refresh rotativo 1x em 401 e repetição da chamada 1x. Contrato em NativeApp.js.
  */
 class ApiService {
   constructor() {
-    this.baseUrl = '/api';
+    this._refreshing = null;
   }
+
+  get baseUrl() {
+    return window.KacNative ? window.KacNative.apiBase() : '/api';
+  }
+  set baseUrl(_v) { /* compat: base vem de KacNative; atribuição antiga é ignorada */ }
+
+  _native() { return Boolean(window.KacNative && window.KacNative.isNative()); }
 
   _headers(extra = {}) {
-    return { ...extra };
+    const h = { ...extra };
+    if (this._native()) {
+      h['X-Kac-Client'] = window.KacNative.config.clientHeader;
+      const token = window.KacNative.tokens.access();
+      if (token) h.Authorization = 'Bearer ' + token;
+    }
+    return h;
   }
 
-  async _request(method, endpoint, payload) {
-    const options = { method, headers: this._headers(), credentials: 'same-origin' };
+  async _refreshOnce() {
+    if (!this._refreshing) {
+      this._refreshing = (async () => {
+        const refreshToken = window.KacNative.tokens.refresh();
+        if (!refreshToken) return false;
+        try {
+          const data = await this._raw('POST', '/auth/app/refresh', { refreshToken }, true);
+          if (!data || !(data.accessToken || data.token)) return false;
+          await window.KacNative.tokens.save(data);
+          return true;
+        } catch { return false; }
+      })().finally(() => { this._refreshing = null; });
+    }
+    return this._refreshing;
+  }
+
+  async _raw(method, endpoint, payload, skipAuthRetry) {
+    const options = { method, headers: this._headers(), credentials: this._native() ? 'omit' : 'same-origin' };
     if (payload !== undefined) {
       options.headers['Content-Type'] = 'application/json';
       options.body = JSON.stringify(payload);
@@ -294,20 +440,32 @@ class ApiService {
       const ctl = typeof AbortController === 'function' ? new AbortController() : null; const tm = ctl ? setTimeout(() => ctl.abort(), 12000) : null; if (ctl) options.signal = ctl.signal;
       try { response = await fetch(this.baseUrl + endpoint, options); } finally { if (tm) clearTimeout(tm); }
     } catch {
-      const e = new Error('Não foi possível conectar ao serviço local. Verifique se ele está iniciado.'); e.network = true; throw e;
+      const e = new Error('Não foi possível conectar ao serviço. Verifique sua internet.'); e.network = true; throw e;
     }
     if (response.status === 204) return null;
     let data;
     try { data = await response.json(); }
     catch { throw new Error('O serviço retornou uma resposta inválida.'); }
     if (!response.ok || data?.success !== true) {
+      // App: 401 → refresh 1x → repete a chamada 1x (nunca em login/refresh).
+      const authPath = endpoint.startsWith('/auth/login') || endpoint.startsWith('/auth/app/') || endpoint.startsWith('/auth/bootstrap') || endpoint.startsWith('/auth/mfa');
+      if (response.status === 401 && this._native() && !skipAuthRetry && !authPath) {
+        if (await this._refreshOnce()) return this._raw(method, endpoint, payload, true);
+        await window.KacNative.tokens.clear();
+      }
       const message = data?.message || (response.status === 401 ? 'Sessão expirada. Entre novamente.' : 'Não foi possível concluir a operação.');
       if (response.status === 401 && !endpoint.startsWith('/auth/login') && !endpoint.startsWith('/auth/bootstrap')) {
         try { sessionStorage.removeItem('komodo_session'); } catch {}
+        if (this._native()) { try { localStorage.removeItem('komodo_session'); } catch {} }
       }
-      const err = new Error(message); err.status = response.status; if (data?.code) err.code = data.code; throw err;
+      const err = new Error(message); err.status = response.status; if (data?.code) err.code = data.code; if (data?.data !== undefined) err.data = data.data; throw err;
     }
     return data.data;
+  }
+
+  async _request(method, endpoint, payload) {
+    if (this._native()) await window.KacNative.tokens.ready();
+    return this._raw(method, endpoint, payload, false);
   }
 
   get(endpoint) { return this._request('GET', endpoint); }
@@ -317,7 +475,6 @@ class ApiService {
 }
 window.apiService = new ApiService();
 
-
 ;
 /* src/ui/ConnectionMonitor.js */
 /**
@@ -325,14 +482,22 @@ window.apiService = new ApiService();
  * Mantém o operador informado quando a conexão local é interrompida.
  */
 (function () {
-    const healthUrl = '/api/health';
+    const healthUrl = () => (window.KacNative ? window.KacNative.apiBase() : '/api') + '/health';
+    let pending = 0, lastState = 'checking';
 
     function updateStatus(state, message) {
+        lastState = state;
         const indicator = document.getElementById('apiStatus');
         if (!indicator) return;
+        const full = pending > 0 ? message + ' · ' + pending + ' pendente(s) p/ sincronizar' : message;
         indicator.className = `api-status ${state}`;
-        indicator.textContent = message;
-        indicator.setAttribute('aria-label', message);
+        indicator.textContent = full;
+        indicator.setAttribute('aria-label', full);
+    }
+    async function refreshPending() {
+        try { pending = window.kacSync ? await window.kacSync.pendingCount() : 0; } catch (_) { pending = 0; }
+        const indicator = document.getElementById('apiStatus');
+        if (indicator && lastState !== 'checking') updateStatus(lastState, lastState === 'online' ? 'Sistema online' : 'Sem conexão');
     }
 
     async function checkConnection() {
@@ -341,7 +506,7 @@ window.apiService = new ApiService();
             return false;
         }
         try {
-            const response = await fetch(healthUrl, { cache: 'no-store' });
+            const response = await fetch(healthUrl(), { cache: 'no-store', credentials: window.KacNative && window.KacNative.isNative() ? 'omit' : 'same-origin' });
             const payload = await response.json();
             if (!response.ok || !payload.success || payload.data.status !== 'online') throw new Error('API indisponível');
             updateStatus('online', 'Sistema online');
@@ -352,11 +517,14 @@ window.apiService = new ApiService();
         }
     }
 
-    window.komodoConnection = { check: checkConnection };
+    window.komodoConnection = { check: checkConnection, refreshPending };
     window.addEventListener('online', checkConnection);
     window.addEventListener('offline', checkConnection);
+    window.addEventListener('kac:sync-changed', refreshPending);
+    window.addEventListener('kac:offline-queued', refreshPending);
+    window.addEventListener('kac:offline-synced', refreshPending);
     document.addEventListener('DOMContentLoaded', () => {
-        checkConnection();
+        checkConnection(); refreshPending();
         window.setInterval(checkConnection, 30000);
     });
 })();
@@ -416,13 +584,174 @@ window.apiService = new ApiService();
 })(typeof window !== 'undefined' ? window : globalThis);
 
 ;
+/* src/services/OfflineSync.js */
+/**
+ * OfflineSync — cache + fila de sincronização do app (e da web, sem mudar a web).
+ * - Armazenamento: SQLite do aparelho (CapacitorSQLite/KacNativeSqlite, tabela
+ *   kac_kv via DatabaseService) quando presente; senão IndexedDB; senão localStorage.
+ * - Todo valor é cifrado com AES-GCM 256 (chave não exportável no IndexedDB, como
+ *   no OfflineGate) antes de ir ao armazenamento — inclusive no SQLite.
+ * - Cache: visitas do dia e visitantes salvos (TTL 7 dias; agenda do dia do
+ *   OfflineGate continua existindo com TTL 24 h e campos mínimos).
+ * - Fila: criar/editar/status/excluir offline, em ordem. Ao sincronizar, o
+ *   SERVIDOR VENCE conflito (409): a operação local é descartada e registrada na
+ *   auditoria local (auditLog), nunca sobrescreve o servidor às cegas.
+ * - Erro de rede/5xx/401: para e mantém o resto da fila. Outro 4xx: descarta + audita.
+ * - Logout limpa tudo (clear), como o OfflineGate.
+ */
+(function (root) {
+  'use strict';
+  var TTL_CACHE = 7 * 24 * 60 * 60 * 1000, TTL_QUEUE = 30 * 24 * 60 * 60 * 1000, AUDIT_MAX = 100;
+  function b64(bytes) { var s = ''; bytes.forEach(function (b) { s += String.fromCharCode(b); }); return root.btoa(s); }
+  function unb64(s) { var bin = root.atob(s), out = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; }
+
+  function idbStore() {
+    var dbp = null;
+    function open() { if (dbp) return dbp; dbp = new Promise(function (ok, ko) { var r = root.indexedDB.open('kac-sync', 1); r.onupgradeneeded = function () { r.result.createObjectStore('kv'); }; r.onsuccess = function () { ok(r.result); }; r.onerror = function () { ko(r.error); }; }); return dbp; }
+    function tx(mode, fn) { return open().then(function (db) { return new Promise(function (ok, ko) { var t = db.transaction('kv', mode), s = t.objectStore('kv'), out = fn(s); t.oncomplete = function () { ok(out && out.result); }; t.onerror = function () { ko(t.error); }; }); }); }
+    return { kind: 'indexeddb',
+      get: function (k) { return tx('readonly', function (s) { return s.get(k); }); },
+      set: function (k, v) { return tx('readwrite', function (s) { s.put(v, k); }); },
+      del: function (k) { return tx('readwrite', function (s) { s.delete(k); }); },
+      clear: function () { return tx('readwrite', function (s) { s.clear(); }); } };
+  }
+  function lsStore() {
+    var P = 'kac-sync:';
+    return { kind: 'localstorage',
+      get: function (k) { try { var v = root.localStorage.getItem(P + k); return Promise.resolve(v === null ? undefined : JSON.parse(v)); } catch (_) { return Promise.resolve(undefined); } },
+      set: function (k, v) { try { root.localStorage.setItem(P + k, JSON.stringify(v)); } catch (_) {} return Promise.resolve(); },
+      del: function (k) { try { root.localStorage.removeItem(P + k); } catch (_) {} return Promise.resolve(); },
+      clear: function () { try { Object.keys(root.localStorage).filter(function (k) { return k.indexOf(P) === 0; }).forEach(function (k) { root.localStorage.removeItem(k); }); } catch (_) {} return Promise.resolve(); } };
+  }
+  // SQLite via DatabaseService (kac_kv). A chave AES continua no IndexedDB/localStorage.
+  function sqliteStore(db) {
+    return { kind: 'sqlite',
+      get: function (k) { return db.kvGet(k); }, set: function (k, v) { return db.kvSet(k, v); },
+      del: function (k) { return db.kvDel(k); }, clear: function () { return db.kvClear(); } };
+  }
+  function defaultStore() {
+    var db = root.dbService;
+    if (db && typeof db.hasSqlite === 'function' && db.hasSqlite()) return sqliteStore(db);
+    if (root.indexedDB) return idbStore();
+    return lsStore();
+  }
+
+  function create(opts) {
+    opts = opts || {};
+    var store = opts.store || null; // resolvido preguiçosamente (plugin pode surgir após o load)
+    var keyStore = opts.keyStore || (root.indexedDB ? idbStore() : lsStore());
+    var subtle = (opts.crypto || root.crypto || {}).subtle;
+    var now = opts.now || Date.now;
+    var enc = new TextEncoder(), dec = new TextDecoder();
+    function st() { if (!store) store = defaultStore(); return store; }
+    var memKey = null; // sem IndexedDB a chave vive só na sessão (localStorage não guarda CryptoKey)
+    async function key() {
+      if (memKey) return memKey;
+      var k = await keyStore.get('key');
+      if (!k || typeof k !== 'object' || !k.type) { k = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); try { await keyStore.set('key', k); } catch (_) {} }
+      memKey = k; return k;
+    }
+    async function seal(obj, ttl) {
+      var iv = (opts.crypto || root.crypto).getRandomValues(new Uint8Array(12));
+      var ct = await subtle.encrypt({ name: 'AES-GCM', iv: iv }, await key(), enc.encode(JSON.stringify(obj)));
+      return JSON.stringify({ iv: b64(iv), ct: b64(new Uint8Array(ct)), exp: now() + ttl });
+    }
+    async function open(raw) {
+      if (!raw) return null;
+      try {
+        var box = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (!box.exp || box.exp < now()) return null;
+        var pt = await subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv) }, await key(), unb64(box.ct));
+        return JSON.parse(dec.decode(pt));
+      } catch (_) { return null; }
+    }
+    function emit() { api.pendingCount().then(function (n) { try { root.dispatchEvent(new root.CustomEvent('kac:sync-changed', { detail: { pending: n } })); } catch (_) {} }).catch(function () {}); }
+    var seq = 0;
+    var api = {
+      storeKind: function () { return st().kind; },
+      cacheVisits: async function (modulo, dayKey, rows) { await st().set('visits:' + modulo + ':' + dayKey, await seal(rows || [], TTL_CACHE)); },
+      readVisits: async function (modulo, dayKey) { return open(await st().get('visits:' + modulo + ':' + dayKey)); },
+      cacheSaved: async function (modulo, rows) { await st().set('saved:' + modulo, await seal(rows || [], TTL_CACHE)); },
+      readSaved: async function (modulo) { return open(await st().get('saved:' + modulo)); },
+      savePhoto: async function (id, dataUrl) { await st().set('photo:' + id, await seal({ dataUrl: dataUrl, at: now() }, TTL_CACHE)); },
+      readPhoto: async function (id) { var p = await open(await st().get('photo:' + id)); return p && p.dataUrl; },
+      queue: async function () { return (await open(await st().get('queue'))) || []; },
+      pendingCount: async function () { return (await api.queue()).length; },
+      enqueue: async function (op) {
+        var q = await api.queue();
+        var full = Object.assign({}, op, { opId: op.opId || ('op_' + now() + '_' + (++seq)), at: op.at || now(), attempts: 0 });
+        q.push(full); await st().set('queue', await seal(q, TTL_QUEUE)); emit(); return full;
+      },
+      audit: async function (entry) {
+        var log = (await open(await st().get('audit'))) || [];
+        log.push(Object.assign({ at: now() }, entry)); if (log.length > AUDIT_MAX) log = log.slice(-AUDIT_MAX);
+        await st().set('audit', await seal(log, TTL_QUEUE));
+      },
+      auditLog: async function () { return (await open(await st().get('audit'))) || []; },
+      // send(op) → resolve com a resposta do servidor; rejeita com err.status.
+      flush: async function (send) {
+        var q = await api.queue(), sent = 0, conflicts = 0, failed = 0, rest = [], results = [];
+        for (var i = 0; i < q.length; i++) {
+          var op = q[i]; op.attempts = (op.attempts || 0) + 1;
+          try { var r = await send(op); sent++; results.push({ opId: op.opId, type: op.type, result: r }); }
+          catch (e) {
+            if (e && e.status === 409) { conflicts++; await api.audit({ kind: 'conflict-server-wins', op: op, server: (e && (e.data || e.serverRow)) || null, message: e.message }); }
+            else if (e && e.status && e.status !== 401 && e.status < 500) { failed++; await api.audit({ kind: 'rejected', op: op, status: e.status, message: e.message }); }
+            else { rest = q.slice(i); break; } // sem rede / 5xx / 401: mantém esta e as seguintes
+          }
+        }
+        if (rest.length) await st().set('queue', await seal(rest, TTL_QUEUE)); else await st().del('queue');
+        emit();
+        return { sent: sent, conflicts: conflicts, failed: failed, pending: rest.length, results: results };
+      },
+      clear: async function () { memKey = null; await st().clear(); try { await keyStore.clear(); } catch (_) {} emit(); }
+    };
+    return api;
+  }
+  root.KacOfflineSync = { create: create };
+  if (root.crypto && root.crypto.subtle && root.btoa) { try { root.kacSync = create(); } catch (_) {} }
+})(typeof window !== 'undefined' ? window : globalThis);
+
+;
 /* src/db/dao/VisitorRepository.js */
 /**
- * Repository de acessos: API autenticada no desktop; SQLite local no Capacitor.
- * Não há fallback silencioso do desktop para localStorage se a API falhar.
+ * Repository de acessos: API autenticada (web cookie / app Bearer).
+ * Sem rede: cache de visitas/visitantes salvos + fila cifrada de criar/editar
+ * (OfflineSync, SQLite no aparelho quando presente); servidor vence conflito
+ * (409) com auditoria local. Foto da placa anexa se o servidor aceitar.
  */
 class VisitorRepository {
   static _remote() { return Boolean(window.authService?.isRemoteMode()); }
+  static _sync() { return window.kacSync || null; }
+  static _isNet(e) { return Boolean(window.KomodoOffline ? window.KomodoOffline.isNetworkError(e) : (e && e.network)); }
+  static _validatePlate(dto) {
+    const VM = window.ValidationManager; if (!VM || !dto || !dto.placa) return;
+    const raw = String(dto.placa).split(' ')[0].trim();
+    if (raw && raw !== 'Sem' && !VM.isValidMercosulOrOld(raw)) throw new Error('Formato de placa inválido. Use ABC-1234 ou ABC1D23.');
+  }
+  // POST com foto opcional: se o servidor recusar a foto, reenvia sem e guarda local.
+  static async _postVisit(payload) {
+    const field = (window.KacNative && window.KacNative.config.photoField) || 'fotoPlaca';
+    const sync0 = this._sync();
+    if (payload[field] && sync0) { try { await sync0.savePhoto(String(payload.clientId || payload.id), payload[field]); } catch (_) {} }
+    try {
+      const result = await window.apiService.post('/visitantes', payload);
+      if (payload[field] && !(result && result[field])) {
+        // Servidor aceitou a visita mas não guardou/ecoou a foto: fica local + auditoria.
+        if (sync0) { try { await sync0.audit({ kind: 'photo-kept-local', id: (result && result.id) || payload.id }); } catch (_) {} }
+        return { ...result, photoKeptLocal: true };
+      }
+      return result;
+    }
+    catch (e) {
+      if (!payload[field] || ![400, 413, 422].includes(e && e.status)) throw e;
+      const { [field]: photo, ...rest } = payload;
+      const result = await window.apiService.post('/visitantes', rest);
+      const sync = this._sync();
+      if (sync) { try { await sync.savePhoto(String((result && result.id) || payload.clientId || payload.id), photo); await sync.audit({ kind: 'photo-kept-local', id: (result && result.id) || payload.id }); } catch (_) {} }
+      return { ...result, photoKeptLocal: true };
+    }
+  }
   static async _localQuery(modulo) {
     await window.dbService.init();
     return window.dbService.query('SELECT * FROM komodo_acessos WHERE modulo = ?', [modulo]);
@@ -436,10 +765,25 @@ class VisitorRepository {
 
   static async save(visitorDTO) {
     let result;
+    this._validatePlate(visitorDTO);
     if (!visitorDTO.data) { const d = this._dateFor(visitorDTO.dia); if (d) visitorDTO = { ...visitorDTO, data: d }; }
     if (this._remote()) {
       if (!window.apiService) throw new Error('ApiService não carregado.');
-      result = await window.apiService.post('/visitantes', visitorDTO);
+      const photo = window.KacPlatePhoto ? window.KacPlatePhoto.take() : null;
+      const field = (window.KacNative && window.KacNative.config.photoField) || 'fotoPlaca';
+      const max = (window.KacNative && window.KacNative.config.photoMaxBytes) || 350 * 1024;
+      const payload = photo && photo.length <= max ? { ...visitorDTO, [field]: photo } : visitorDTO;
+      try { result = await this._postVisit(payload); }
+      catch (e) {
+        const sync = this._sync();
+        if (!sync || !this._isNet(e)) { if (photo && window.KacPlatePhoto) window.KacPlatePhoto.set(photo); throw e; }
+        // Offline: fila cifrada; clientId torna o reenvio idempotente no servidor.
+        const clientId = String(visitorDTO.id || ('c_' + Date.now()));
+        if (photo && photo.length > max) { try { await sync.savePhoto(clientId, photo); } catch (_) {} }
+        await sync.enqueue({ type: 'create', modulo: visitorDTO.modulo, payload: { ...payload, clientId } });
+        try { window.dispatchEvent(new CustomEvent('kac:offline-queued')); } catch (_) {}
+        result = { ...visitorDTO, id: clientId, queued: true, offline: true };
+      }
     } else {
       // salvar/visitante só valem para a API (visitantes salvos); não são colunas da tabela local.
       const { salvar, visitante, ...row } = visitorDTO;
@@ -449,15 +793,58 @@ class VisitorRepository {
     return result;
   }
 
+  static async update(id, dto) {
+    this._validatePlate(dto || {});
+    if (!this._remote()) { await window.dbService.update('komodo_acessos', { ...dto, id }); return { ...dto, id }; }
+    try { return await window.apiService.put('/visitantes/' + encodeURIComponent(id), dto); }
+    catch (e) {
+      const sync = this._sync();
+      if (!sync || !this._isNet(e)) throw e;
+      await sync.enqueue({ type: 'update', id: String(id), payload: dto });
+      try { window.dispatchEvent(new CustomEvent('kac:offline-queued')); } catch (_) {}
+      return { ...dto, id, queued: true, offline: true };
+    }
+  }
+
   static async delete(id) {
-    if (this._remote()) return window.apiService.delete('/visitantes/' + encodeURIComponent(id));
+    if (this._remote()) {
+      try { return await window.apiService.delete('/visitantes/' + encodeURIComponent(id)); }
+      catch (e) {
+        const sync = this._sync();
+        if (!sync || !this._isNet(e)) throw e;
+        await sync.enqueue({ type: 'delete', id: String(id) });
+        return { id, deleted: true, queued: true, offline: true };
+      }
+    }
     await window.dbService.delete('komodo_acessos', id);
     return { id, deleted: true };
   }
 
   static async reschedule(id, data, hora) {
     if (!this._remote()) throw new Error('Reagendamento disponível apenas no modo online.');
-    return window.apiService.put('/visitantes/' + encodeURIComponent(id) + '/reagendar', { data, hora });
+    try { return await window.apiService.put('/visitantes/' + encodeURIComponent(id) + '/reagendar', { data, hora }); }
+    catch (e) {
+      const sync = this._sync();
+      if (!sync || !this._isNet(e)) throw e;
+      await sync.enqueue({ type: 'reschedule', id: String(id), payload: { data, hora } });
+      return { id, data, hora, queued: true, offline: true };
+    }
+  }
+
+  // Envia a fila criar/editar/excluir/reagendar em ordem; 409 = servidor vence (auditoria local no OfflineSync).
+  static async flushSync() {
+    const sync = this._sync();
+    if (!sync || !this._remote()) return { sent: 0, conflicts: 0, failed: 0, pending: 0 };
+    const r = await sync.flush(async (op) => {
+      if (op.type === 'create') return this._postVisit(op.payload);
+      if (op.type === 'update') return window.apiService.put('/visitantes/' + encodeURIComponent(op.id), op.payload);
+      if (op.type === 'delete') return window.apiService.delete('/visitantes/' + encodeURIComponent(op.id));
+      if (op.type === 'reschedule') return window.apiService.put('/visitantes/' + encodeURIComponent(op.id) + '/reagendar', op.payload);
+      if (op.type === 'status') return window.apiService.put('/visitantes/' + encodeURIComponent(op.id) + '/status', op.payload);
+      const e = new Error('Operação desconhecida: ' + op.type); e.status = 400; throw e;
+    });
+    if (r.sent || r.conflicts || r.failed) { try { window.dispatchEvent(new CustomEvent('kac:offline-synced', { detail: r })); } catch (_) {} }
+    return r;
   }
 
   static async history(id) {
@@ -495,9 +882,15 @@ class VisitorRepository {
       const off = window.komodoOffline, k = day + ':' + (date || '');
       try { const rows = await window.apiService.get('/visitantes/' + encodeURIComponent(modulo) + '/' + encodeURIComponent(day) + (date ? '?data=' + date : ''));
         this._lastDay = { modulo, k };
-        if (off) off.cacheDay(modulo, k, Array.isArray(rows) ? rows : (rows?.data || [])).catch(() => {});
+        const list = Array.isArray(rows) ? rows : (rows?.data || []);
+        if (off) off.cacheDay(modulo, k, list).catch(() => {});
+        const sync = this._sync(); if (sync) sync.cacheVisits(modulo, k, list).catch(() => {});
         return rows; }
-      catch (e) { this._lastDay = { modulo, k }; const cached = off && window.KomodoOffline.isNetworkError(e) ? await off.readDay(modulo, k) : null; if (cached) { cached.offline = true; return cached; } throw e; }
+      catch (e) { this._lastDay = { modulo, k };
+        if (!this._isNet(e)) throw e;
+        const sync = this._sync();
+        const cached = (sync && await sync.readVisits(modulo, k).catch(() => null)) || (off ? await off.readDay(modulo, k) : null);
+        if (cached) { cached.offline = true; return cached; } throw e; }
     }
     const rows = await this._localQuery(modulo);
     return rows.filter(row => row.dia === dateString && (!date || !row.data || row.data === date));
@@ -528,7 +921,9 @@ window.VisitorRepository = VisitorRepository;
 
 // Achado 4: ao voltar a conexão (e ao abrir o app), envia a fila offline em ordem; conflitos (409) viram aviso, nada é sobrescrito.
 if (typeof window !== 'undefined' && window.addEventListener) {
-  const kacFlush = async () => { const off = window.komodoOffline; if (!off || !VisitorRepository._remote() || navigator.onLine === false) return;
+  const kacFlush = async () => { if (!VisitorRepository._remote() || navigator.onLine === false) return;
+    try { await VisitorRepository.flushSync(); } catch (_) {}
+    const off = window.komodoOffline; if (!off) return;
     try { const r = await off.flush(op => window.apiService.put('/visitantes/' + encodeURIComponent(op.id) + '/status', op.from === undefined ? { status: op.status } : { status: op.status, from: op.from }));
       if (r.sent || r.conflicts || r.failed) window.dispatchEvent(new CustomEvent('kac:offline-synced', { detail: r })); } catch (_) {} };
   window.addEventListener('online', kacFlush); window.addEventListener('load', () => setTimeout(kacFlush, 1500));
@@ -551,9 +946,31 @@ if (typeof window !== 'undefined' && window.addEventListener) {
   function search(modulo, q) {
     var key = modulo + '|' + String(q || '').toLowerCase();
     if (cache.has(key)) return Promise.resolve(cache.get(key));
-    return api().get('/visitantes-salvos?' + qs({ modulo: modulo, q: q })).then(function (rows) { rows = Array.isArray(rows) ? rows : []; cache.set(key, rows); if (cache.size > 40) cache.delete(cache.keys().next().value); return rows; });
+    return api().get('/visitantes-salvos?' + qs({ modulo: modulo, q: q })).then(function (rows) { rows = Array.isArray(rows) ? rows : []; cache.set(key, rows); if (cache.size > 40) cache.delete(cache.keys().next().value); return rows; })
+      .catch(function (e) {
+        if (root.kacSync && root.KomodoOffline && root.KomodoOffline.isNetworkError(e)) {
+          return root.kacSync.readSaved(modulo).then(function (rows) {
+            if (!rows) throw e;
+            var term = String(q || '').toLowerCase();
+            return rows.filter(function (r) { return !term || String(r.nome || '').toLowerCase().indexOf(term) !== -1 || String(r.placa || '').toLowerCase().indexOf(term) !== -1; });
+          });
+        }
+        throw e;
+      });
   }
-  function list(modulo) { return api().get('/visitantes-salvos?' + qs({ modulo: modulo, limit: 200 })).then(function (r) { return Array.isArray(r) ? r : []; }); }
+  function list(modulo) {
+    return api().get('/visitantes-salvos?' + qs({ modulo: modulo, limit: 200 })).then(function (r) {
+      var rows = Array.isArray(r) ? r : [];
+      if (root.kacSync) root.kacSync.cacheSaved(modulo, rows).catch(function () {});
+      return rows;
+    }).catch(function (e) {
+      // Offline: visitantes salvos do cache cifrado do aparelho.
+      if (root.kacSync && root.KomodoOffline && root.KomodoOffline.isNetworkError(e)) {
+        return root.kacSync.readSaved(modulo).then(function (rows) { if (rows) return rows; throw e; });
+      }
+      throw e;
+    });
+  }
   function update(id, data) { cache.clear(); return api().put('/visitantes-salvos/' + encodeURIComponent(id), data); }
   function remove(id) { cache.clear(); return api().delete('/visitantes-salvos/' + encodeURIComponent(id)); }
   function invalidate() { cache.clear(); }
@@ -886,7 +1303,7 @@ if (typeof window !== 'undefined' && window.addEventListener) {
   function btn(cls, text) { var b = el('button', cls, text); b.type = 'button'; return b; }
   function isIOS() { return /iPad|iPhone|iPod/.test(nav.userAgent) || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1); }
   function standalone() { try { return root.matchMedia('(display-mode: standalone)').matches || nav.standalone === true; } catch (_) { return false; } }
-  function pushSupported() { return 'serviceWorker' in nav && 'PushManager' in root && 'Notification' in root; }
+  function pushSupported() { if (root.KacNative && root.KacNative.isNative()) return false; /* app usa FCM (flag desligada), não Web Push */ return 'serviceWorker' in nav && 'PushManager' in root && 'Notification' in root; }
   function deviceLabel() { var ua = nav.userAgent; var os = /Android/.test(ua) ? 'Android' : isIOS() ? 'iPhone/iPad' : /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'Aparelho';
     var br = /Edg\//.test(ua) ? 'Edge' : /SamsungBrowser/.test(ua) ? 'Samsung' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Navegador'; return os + ' (' + br + ')'; }
   function keyBytes(b64) { var s = String(b64).replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; var bin = root.atob(s); var a = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; }
@@ -1065,6 +1482,127 @@ class FormManager {
 
 // Inicializa a instância Global do FormManager
 window.formManager = new FormManager();
+
+;
+/* src/ui/PlateCamera.js */
+/**
+ * PlateCamera — foto da placa no formulário de visita + máscara/validação.
+ * - Máscara nos campos data-field="placa"/"placaAcomp" (web e app): antiga
+ *   ABC-1234, Mercosul ABC1D23; aria-invalid quando preenchida e inválida.
+ * - Botão "Fotografar placa" só no app nativo (web idêntica): plugin Camera se
+ *   presente, senão seletor de arquivo com capture="environment" do WebView.
+ * - OCR sem custo: TextDetector do aparelho quando existe; senão manual assistido
+ *   (miniatura ao lado do campo + foco no campo p/ digitar conferindo a foto).
+ *   Nenhuma foto é enviada a IA paga por este módulo.
+ * - A foto fica pendente (KacPlatePhoto.take) e o VisitorRepository a anexa no
+ *   salvar se o servidor aceitar; senão guarda local (OfflineSync) e audita.
+ */
+(function (root) {
+  'use strict';
+  var VM = function () { return root.ValidationManager; };
+  function mask(v) { return VM() && VM().formatPlate ? VM().formatPlate(v) : String(v || '').toUpperCase(); }
+  function valid(v) { return !v || (VM() && VM().isValidMercosulOrOld(v)); }
+
+  var pending = null; // {dataUrl, at}
+  root.KacPlatePhoto = {
+    set: function (dataUrl) { pending = dataUrl ? { dataUrl: dataUrl, at: Date.now() } : null; },
+    peek: function () { return pending && pending.dataUrl; },
+    take: function () { var p = pending; pending = null; return p && p.dataUrl; },
+    clear: function () { pending = null; }
+  };
+
+  // OCR local gratuito quando o aparelho oferece (Shape Detection API).
+  async function ocrLocal(dataUrl) {
+    if (typeof root.TextDetector !== 'function' || typeof root.createImageBitmap !== 'function') return null;
+    try {
+      var blob = await (await root.fetch(dataUrl)).blob();
+      var bmp = await root.createImageBitmap(blob);
+      var blocks = await new root.TextDetector().detect(bmp);
+      var text = (blocks || []).map(function (b) { return b.rawValue || ''; }).join(' ').toUpperCase().replace(/[^A-Z0-9]/g, ' ');
+      var m = text.match(/[A-Z]{3}\s?\d[A-Z0-9]\d{2}/);
+      if (!m) return null;
+      var plate = m[0].replace(/\s/g, '');
+      return valid(plate) ? mask(plate) : null;
+    } catch (_) { return null; }
+  }
+  root.KacPlateCamera = { ocrLocal: ocrLocal, mask: mask };
+
+  function downscale(dataUrl) {
+    return new Promise(function (resolve) {
+      var img = new root.Image();
+      img.onload = function () {
+        try {
+          var max = 1280, scale = Math.min(1, max / Math.max(img.width, img.height));
+          var c = root.document.createElement('canvas');
+          c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          resolve(c.toDataURL('image/jpeg', 0.72));
+        } catch (_) { resolve(dataUrl); }
+      };
+      img.onerror = function () { resolve(dataUrl); };
+      img.src = dataUrl;
+    });
+  }
+
+  async function capture(input, thumb, note) {
+    var dataUrl = null, cam = root.KacNative && root.KacNative.plugin('Camera');
+    if (cam && cam.getPhoto) {
+      try {
+        var photo = await cam.getPhoto({ quality: 72, width: 1280, allowEditing: false, resultType: 'dataUrl', source: 'CAMERA' });
+        dataUrl = photo && photo.dataUrl;
+      } catch (_) { return; } // cancelou
+    } else {
+      dataUrl = await new Promise(function (resolve) {
+        var f = root.document.createElement('input');
+        f.type = 'file'; f.accept = 'image/*'; f.setAttribute('capture', 'environment');
+        f.onchange = function () {
+          var file = f.files && f.files[0]; if (!file) return resolve(null);
+          var r = new root.FileReader(); r.onload = function () { resolve(r.result); }; r.onerror = function () { resolve(null); }; r.readAsDataURL(file);
+        };
+        f.click();
+      });
+    }
+    if (!dataUrl) return;
+    dataUrl = await downscale(dataUrl);
+    root.KacPlatePhoto.set(dataUrl);
+    if (thumb) { thumb.src = dataUrl; thumb.hidden = false; }
+    var plate = await ocrLocal(dataUrl);
+    if (plate) { input.value = plate; input.dispatchEvent(new root.Event('input', { bubbles: true })); if (note) note.textContent = 'Placa lida da foto: confira antes de salvar.'; }
+    else if (note) note.textContent = 'Foto anexada. Digite a placa conferindo a foto.';
+    input.focus();
+  }
+
+  function attach(doc) {
+    var native = !!(root.KacNative && root.KacNative.isNative());
+    doc.querySelectorAll('input[data-field="placa"],input[data-field="placaAcomp"]').forEach(function (input) {
+      if (input.__kacPlate) return; input.__kacPlate = true;
+      input.setAttribute('autocapitalize', 'characters'); input.setAttribute('autocomplete', 'off');
+      input.addEventListener('input', function () {
+        var before = input.value, after = mask(before);
+        if (after !== before) input.value = after;
+        if (valid(input.value.trim())) input.removeAttribute('aria-invalid'); else input.setAttribute('aria-invalid', 'true');
+      });
+      input.addEventListener('blur', function () { if (input.value.trim()) input.value = mask(input.value); });
+      if (!native || input.getAttribute('data-field') !== 'placa') return;
+      var btn = doc.createElement('button');
+      btn.type = 'button'; btn.className = 'btn-outline kac-plate-cam'; btn.textContent = '📷 Fotografar placa';
+      var thumb = doc.createElement('img');
+      thumb.alt = 'Foto da placa'; thumb.hidden = true; thumb.style.cssText = 'display:block;max-width:220px;border-radius:8px;margin-top:6px';
+      var note = doc.createElement('small'); note.setAttribute('role', 'status'); note.setAttribute('aria-live', 'polite');
+      btn.addEventListener('click', function () { capture(input, thumb, note); });
+      input.insertAdjacentElement('afterend', note);
+      input.insertAdjacentElement('afterend', thumb);
+      input.insertAdjacentElement('afterend', btn);
+    });
+  }
+  if (root.document) {
+    if (root.document.readyState === 'loading') root.document.addEventListener('DOMContentLoaded', function () { attach(root.document); });
+    else attach(root.document);
+    // Formulários podem ser montados depois; reanexa ao abrir modal (idempotente).
+    root.document.addEventListener('click', function () { setTimeout(function () { attach(root.document); }, 50); }, true);
+  }
+  root.KacPlateCamera.attach = attach;
+})(typeof window !== 'undefined' ? window : globalThis);
 
 ;
 /* src/core/KomodoDate.js */
@@ -1587,8 +2125,10 @@ class DatabaseService {
     return this._enqueue(async () => {
       if (this.isReady) return;
       try {
-        if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.CapacitorSQLite) {
-          this.sqlite = window.Capacitor.Plugins.CapacitorSQLite;
+        const plugins = (window.Capacitor && window.Capacitor.Plugins) || {};
+        const sqlitePlugin = plugins.CapacitorSQLite || plugins.KacNativeSqlite;
+        if (sqlitePlugin) {
+          this.sqlite = sqlitePlugin;
           
           try {
             await this.sqlite.createConnection({
@@ -1647,6 +2187,10 @@ class DatabaseService {
         hash TEXT NOT NULL,
         papel TEXT DEFAULT 'operador',
         criado_em TEXT
+      );
+      CREATE TABLE IF NOT EXISTS kac_kv (
+        k TEXT PRIMARY KEY,
+        v TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS sys_logs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1746,6 +2290,29 @@ class DatabaseService {
       }
     });
   }
+
+  // --- KV cifrado do OfflineSync (valores já vêm cifrados de lá) ---
+  hasSqlite() {
+    const plugins = (window.Capacitor && window.Capacitor.Plugins) || {};
+    return Boolean(this.sqlite || plugins.CapacitorSQLite || plugins.KacNativeSqlite);
+  }
+  async kvGet(k) {
+    if (!this.isReady) await this.init();
+    if (!this.sqlite) return undefined;
+    const rows = await this.query('SELECT v FROM kac_kv WHERE k = ?', [k]);
+    return rows && rows[0] ? rows[0].v : undefined;
+  }
+  async kvSet(k, v) {
+    if (!this.isReady) await this.init();
+    if (!this.sqlite) return;
+    return this._enqueue(async () => { await this.db.run({ statement: 'INSERT INTO kac_kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', values: [k, String(v)] }); });
+  }
+  async kvDel(k) { if (!this.isReady) await this.init(); if (!this.sqlite) return; return this._enqueue(async () => { await this.db.run({ statement: 'DELETE FROM kac_kv WHERE k = ?', values: [k] }); }); }
+  async kvClear() {
+    if (!this.isReady) await this.init();
+    if (!this.sqlite) return;
+    return this._enqueue(async () => { await this.db.run({ statement: 'DELETE FROM kac_kv', values: [] }); });
+  }
 }
 
 window.dbService = new DatabaseService();
@@ -1753,22 +2320,27 @@ window.dbService = new DatabaseService();
 
 ;
 /* src/services/AuthService.js */
-﻿/**
- * AuthService — backend no desktop local; autenticação local no Capacitor.
- * O servidor é a autoridade para as sessões do desktop. O modo local permanece
- * para o Android/offline e não é usado para autorizar chamadas ao backend.
+/**
+ * AuthService — web: cookie de sessão do servidor (inalterado).
+ * App nativo: login emite Bearer (~12 h) + refresh rotativo guardados no aparelho
+ * (KacNative.tokens), MFA exigido; logout revoga e limpa tudo do aparelho.
+ * Contrato completo em src/services/NativeApp.js.
  */
 class AuthService {
   constructor() {
     this.SESSION_KEY = 'komodo_session';
     this.SESSION_TTL_MS = 12 * 60 * 60 * 1000;
     // Old desktop bearer tokens are no longer accepted; purge only the obsolete desktop key.
-    if (this.isRemoteMode()) {
+    // No app a sessão fica no localStorage do WebView: não purgar.
+    if (this.isRemoteMode() && !this.isNative()) {
       try { localStorage.removeItem(this.SESSION_KEY); } catch {}
     }
   }
 
+  isNative() { return Boolean(window.KacNative && window.KacNative.isNative()); }
+
   isRemoteMode() {
+    if (this.isNative()) return true;
     const loc = window.location;
     const hostedHttps = loc.protocol === 'https:' &&
       loc.hostname !== 'localhost' && loc.hostname !== '127.0.0.1';
@@ -1827,19 +2399,21 @@ class AuthService {
     return true;
   }
 
-  async login(email, password) {
+  async login(email, password, mfaCode) {
     const cleanEmail = String(email || '').trim().toLowerCase();
     const cleanPassword = String(password || '');
     if (this.isRemoteMode()) {
-      const data = await window.apiService.post('/auth/login', { email: cleanEmail, password: cleanPassword });
-      const session = {
-        userId: data.user.id,
-        email: data.user.email,
-        role: data.user.role,
-        expiresAt: data.expiresAt
-      };
-      sessionStorage.setItem(this.SESSION_KEY, JSON.stringify(session));
-      return session;
+      const body = { email: cleanEmail, password: cleanPassword };
+      if (mfaCode) body.mfaCode = String(mfaCode).trim();
+      let data;
+      try { data = await window.apiService.post('/auth/login', body); }
+      catch (e) {
+        // MFA exigido no app: quem chama pede o código e tenta de novo com mfaCode
+        // (ou verifyMfa(challenge, code) quando o servidor manda challenge).
+        if (e && (e.code === 'mfa_required' || e.code === 'mfa_challenge')) { e.mfaRequired = true; e.challenge = e.data && e.data.challenge; }
+        throw e;
+      }
+      return this._adoptSession(data);
     }
 
     const rows = await window.dbService.query('SELECT * FROM komodo_tbl_usuarios WHERE email = ?', [cleanEmail]);
@@ -1852,9 +2426,32 @@ class AuthService {
     return session;
   }
 
+  async _adoptSession(data) {
+    const session = {
+      userId: data.user.id,
+      email: data.user.email,
+      role: data.user.role,
+      expiresAt: data.expiresAt || (Date.now() + this.SESSION_TTL_MS)
+    };
+    if (this.isNative()) {
+      if (!data.accessToken || !data.refreshToken) throw new Error('Este login não emite sessão do app. Use o novo login (auth.html) com MFA.');
+      await window.KacNative.tokens.save(data);
+      localStorage.setItem(this.SESSION_KEY, JSON.stringify(session));
+    } else {
+      sessionStorage.setItem(this.SESSION_KEY, JSON.stringify(session));
+    }
+    return session;
+  }
+
+  // Segunda etapa do MFA quando o servidor devolve challenge no login.
+  async verifyMfa(challenge, code) {
+    const data = await window.apiService.post('/auth/mfa/verify', { challenge, code: String(code || '').trim() });
+    return this._adoptSession(data);
+  }
+
   getSession() {
     try {
-      const storage = this.isRemoteMode() ? sessionStorage : localStorage;
+      const storage = (this.isRemoteMode() && !this.isNative()) ? sessionStorage : localStorage;
       const raw = storage.getItem(this.SESSION_KEY);
       if (!raw) return null;
       const session = JSON.parse(raw);
@@ -1869,14 +2466,20 @@ class AuthService {
 
   logout() {
     try { if (window.komodoOffline) window.komodoOffline.clear().catch(() => {}); } catch (_) {} // achado 4: nada fica no aparelho após sair
+    try { if (window.kacSync) window.kacSync.clear().catch(() => {}); } catch (_) {}
+    try { if (window.KacPlatePhoto) window.KacPlatePhoto.clear(); } catch (_) {}
     const session = this.getSession();
     if (this.isRemoteMode() && session && window.apiService) {
       // Inicia a revogação antes de apagar o token local.
-      const pending = window.apiService.post('/auth/logout', {}).catch(() => null);
+      const body = this.isNative() ? { refreshToken: window.KacNative.tokens.refresh() } : {};
+      const pending = window.apiService.post(this.isNative() ? '/auth/app/logout' : '/auth/logout', body).catch(() => null)
+        .then(async () => { if (this.isNative()) await window.KacNative.tokens.clear(); });
       sessionStorage.removeItem(this.SESSION_KEY);
+      localStorage.removeItem(this.SESSION_KEY);
       return pending;
     }
     localStorage.removeItem(this.SESSION_KEY);
+    if (this.isNative()) return window.KacNative.tokens.clear();
     return Promise.resolve();
   }
 
@@ -1889,6 +2492,41 @@ class AuthService {
 }
 window.authService = new AuthService();
 
+
+;
+/* src/services/PushNotifications.js */
+/**
+ * Push FCM — ATRÁS DE FLAG DESLIGADA (KacNative.config.pushEnabled).
+ * Só registra se: flag ligada + app nativo + plugin PushNotifications presente +
+ * sessão ativa. Contrato assumido: POST /push/register {token, platform:'android'}.
+ * Para ligar: google-services.json no android/, plugin @capacitor/push-notifications
+ * e a rota no servidor — nenhum dos três é feito aqui.
+ */
+(function (root) {
+  'use strict';
+  var started = false;
+  async function registerIfEnabled() {
+    var N = root.KacNative;
+    if (!N || !N.config.pushEnabled || !N.isNative() || started) return { registered: false, reason: 'flag-off-or-web' };
+    var push = N.plugin('PushNotifications');
+    if (!push || !push.requestPermissions || !push.register) return { registered: false, reason: 'plugin-absent' };
+    started = true;
+    try {
+      var perm = await push.requestPermissions();
+      if (!perm || perm.receive !== 'granted') return { registered: false, reason: 'permission-denied' };
+      if (push.addListener) {
+        push.addListener('registration', function (t) {
+          if (root.apiService && t && t.value) root.apiService.post('/push/register', { token: t.value, platform: 'android' }).catch(function () {});
+        });
+        push.addListener('pushNotificationReceived', function () { try { root.dispatchEvent(new root.CustomEvent('kac:push-received')); } catch (_) {} });
+      }
+      await push.register();
+      return { registered: true };
+    } catch (e) { started = false; return { registered: false, reason: String(e && e.message || e) }; }
+  }
+  root.KacPush = { registerIfEnabled: registerIfEnabled };
+  if (root.addEventListener) root.addEventListener('load', function () { setTimeout(registerIfEnabled, 2000); });
+})(typeof window !== 'undefined' ? window : globalThis);
 
 ;
 /* src/ui/components/ParticlesEngine.js */
