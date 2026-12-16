@@ -2,8 +2,14 @@ name: Unit tests
 on:
   push:
   pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
+
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
@@ -20,4 +26,5 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
       - name: Run unit tests
+        # This glob covers tests directly under tests/; nested suites are excluded.
         run: node --test tests/*.test.cjs
