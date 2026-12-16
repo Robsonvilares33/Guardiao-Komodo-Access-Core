@@ -4,7 +4,8 @@ on:
   pull_request:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  # Give main runs unique groups so pending runs cannot replace one another.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ (github.ref == 'refs/heads/main' || github.event.pull_request.head.ref == 'main') && github.run_id || 'shared' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event.pull_request.head.ref != 'main' }}
 
 permissions:
