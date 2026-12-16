@@ -38,8 +38,15 @@
     return (r && (r.data || r.reports || r.items || r.ocorrencias)) || [];
   }
   function normalizeDetail(r) {
-    if (r && r.report) return { report: r.report, updates: Array.isArray(r.updates) ? r.updates : [] };
-    return { report: r || {}, updates: (r && Array.isArray(r.updates)) ? r.updates : [] };
+    // Contrato real da API (lib/occurrence-reports.cjs): o detalhe vem plano
+    // (ApiService já desembrulha `data`) com a linha do tempo em
+    // `atualizacoes`. Ler só `updates` fazia a timeline nascer vazia mesmo
+    // com a atualização salva e o status já mudado (bug 16/12/2026).
+    var d = (r && r.data && typeof r.data === 'object' && !Array.isArray(r.data)) ? r.data : r;
+    var report = (d && d.report) || d || {};
+    var updates = [d && d.updates, d && d.atualizacoes, report.updates, report.atualizacoes]
+      .filter(Array.isArray)[0] || [];
+    return { report: report, updates: updates };
   }
   function reportPhoto(rep) {
     var foto = rep && (rep.foto || rep.foto_data || rep.fotoData);
@@ -307,14 +314,32 @@
     var save = el('button', 'btn-gold occ-btn', 'Salvar atualização'); save.type = 'submit';
     actions.appendChild(save);
     if (canDelete(role())) {
-      var del = el('button', 'btn-outline occ-danger', 'Excluir relatório'); del.type = 'button';
-      del.addEventListener('click', async function () {
-        if (!root.confirm('Excluir este relatório e toda a linha do tempo?')) return;
-        del.disabled = true;
-        try { await repo().deleteOccurrence(id); showList(body, backSearch); banner(body, 'Relatório excluído.'); }
-        catch (ex) { del.disabled = false; banner(body, errorText(ex), 'erro'); }
-      });
-      actions.appendChild(del);
+      // Confirmação na própria UI (sem window.confirm, que não tem efeito
+      // em alguns navegadores/webviews): o botão vira "Confirmar exclusão?
+      // Sim/Não" inline; "Não" volta ao botão, "Sim" exclui uma única vez.
+      var delBox = el('span', 'occ-delete');
+      var renderDelete = function () {
+        delBox.textContent = '';
+        var del = el('button', 'btn-outline occ-danger', 'Excluir relatório'); del.type = 'button';
+        del.addEventListener('click', function () {
+          delBox.textContent = '';
+          var sim = el('button', 'btn-outline occ-danger', 'Sim'); sim.type = 'button';
+          sim.setAttribute('aria-label', 'Sim, excluir este relatório e toda a linha do tempo');
+          var nao = el('button', 'btn-outline', 'Não'); nao.type = 'button';
+          nao.setAttribute('aria-label', 'Não, manter o relatório');
+          nao.addEventListener('click', renderDelete);
+          sim.addEventListener('click', async function () {
+            sim.disabled = true; nao.disabled = true;
+            try { await repo().deleteOccurrence(id); showList(body, backSearch); banner(body, 'Relatório excluído.'); }
+            catch (ex) { renderDelete(); banner(body, errorText(ex), 'erro'); }
+          });
+          delBox.append(el('span', null, 'Confirmar exclusão? '), sim, nao);
+          nao.focus();
+        });
+        delBox.appendChild(del);
+      };
+      renderDelete();
+      actions.appendChild(delBox);
     }
     form.append(field('Atualização *', texto), field('Novo status', novoStatus), field('Foto (opcional)', fotoUp.el), umsg, actions);
     body.appendChild(form);

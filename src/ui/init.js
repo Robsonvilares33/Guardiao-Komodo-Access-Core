@@ -580,7 +580,23 @@ document.addEventListener('DOMContentLoaded', async function() {
             var regId = btnDel.getAttribute('data-delid');
             var reg = state.dailyData.find(r => r.id === regId);
             if (!reg) return;
-            if (!confirm('Tem certeza que deseja excluir "' + reg.nome + '"?')) return;
+            // Confirmação na própria UI (window.confirm não funciona no app/navegador de teste):
+            // 1º toque arma o botão, 2º toque em até 10 s exclui.
+            if (btnDel.getAttribute('data-confirm-delete') !== '1') {
+                btnDel.setAttribute('data-confirm-delete', '1');
+                if (!btnDel.getAttribute('data-label')) btnDel.setAttribute('data-label', btnDel.textContent);
+                btnDel.textContent = 'Confirmar exclusão de "' + reg.nome + '"? Toque de novo';
+                btnDel.classList.add('confirm-delete');
+                setTimeout(function () {
+                    if (btnDel.isConnected && btnDel.getAttribute('data-confirm-delete') === '1') {
+                        btnDel.removeAttribute('data-confirm-delete');
+                        btnDel.textContent = btnDel.getAttribute('data-label') || 'Excluir';
+                        btnDel.classList.remove('confirm-delete');
+                    }
+                }, 10000);
+                return;
+            }
+            btnDel.removeAttribute('data-confirm-delete');
             var card = btnDel.closest('.card');
             card.classList.add('removing');
             
@@ -588,7 +604,7 @@ document.addEventListener('DOMContentLoaded', async function() {
                 await window.VisitorRepository.delete(reg.id);
                 if (window.renderController) window.renderController.reloadDailyData(state.diaAtivo, 'empresarial');
             } catch(ex) {
-                alert("Erro ao deletar: " + ex.message);
+                btnDel.textContent = 'Erro ao excluir: ' + ex.message;
                 card.classList.remove('removing');
             }
             return;

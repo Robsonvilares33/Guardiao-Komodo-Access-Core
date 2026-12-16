@@ -203,42 +203,116 @@
     if (note) box.appendChild(el('p', 'kac-tech-hint', note));
     return box;
   }
-  // Render genérico e limitado de objetos do servidor (insights/config/meta), sem innerHTML.
-  var SECRET_KEY = /hash|secret|token|senha|password|salt|api_?key|template/i;
-  function renderValue(value, depth) {
-    depth = depth || 0;
-    if (value === null || value === undefined || value === '') return el('span', null, '—');
-    if (typeof value === 'boolean') return el('span', null, value ? 'Sim' : 'Não');
-    if (typeof value !== 'object') return el('span', null, String(value));
-    if (depth >= 3) return el('span', null, Array.isArray(value) ? value.length + ' item(ns)' : '…');
-    if (Array.isArray(value)) {
-      if (!value.length) return el('span', null, 'Nenhum item.');
-      var ul = el('ul', 'kac-tech-kv-list');
-      value.slice(0, 30).forEach(function (item) {
-        var li = el('li');
-        if (item && typeof item === 'object' && item.texto) {
-          li.appendChild(el('span', null, item.texto));
-        } else li.appendChild(renderValue(item, depth + 1));
-        ul.appendChild(li);
+  // Confirmação na própria UI (window.confirm não funciona no app/navegador de teste e a
+  // exclusão ficava sem efeito): 1º toque troca o botão por pergunta + Confirmar/Cancelar
+  // inline; só o Confirmar executa. onConfirm devolve a promise da ação.
+  function confirmInline(button, question, confirmLabel, onConfirm) {
+    button.addEventListener('click', function () {
+      if (button.dataset.confirming) return;
+      button.dataset.confirming = '1';
+      var box = el('span', 'kac-tech-confirm');
+      box.setAttribute('role', 'group');
+      box.setAttribute('aria-label', question);
+      var yes = btn('kac-tech-btn kac-tech-btn-danger', confirmLabel);
+      var no = btn('kac-tech-btn kac-tech-btn-outline', 'Cancelar');
+      box.append(el('span', 'kac-tech-confirm-q', question), yes, no);
+      button.hidden = true;
+      button.parentNode.insertBefore(box, button.nextSibling);
+      function close() { box.remove(); button.hidden = false; delete button.dataset.confirming; }
+      no.addEventListener('click', function () { close(); button.focus(); });
+      yes.addEventListener('click', function () {
+        busy(yes, Promise.resolve().then(onConfirm)).then(close, close);
       });
-      if (value.length > 30) ul.appendChild(el('li', 'kac-tech-hint', '… e mais ' + (value.length - 30) + ' item(ns).'));
-      return ul;
-    }
-    var dl = el('dl', 'kac-tech-kv');
-    Object.keys(value).filter(function (k) { return !SECRET_KEY.test(k) && k !== 'texto'; }).slice(0, 40).forEach(function (k) {
-      dl.appendChild(el('dt', null, k.replace(/_/g, ' ')));
-      var dd = el('dd'); dd.appendChild(renderValue(value[k], depth + 1)); dl.appendChild(dd);
+      yes.focus();
     });
-    return dl;
   }
+  // Seletor de visitas de hoje + próximos 7 dias (nome + data/hora), para ninguém precisar
+  // digitar ID de visita (que a UI não exibe). Usa a API existente GET /visitantes/<módulo>
+  // com período; exclui visitas já concluídas/canceladas/falta (status 2/4/5).
+  var VISIT_MODULES = ['empresarial', 'residencial', 'clinica'];
+  function fmtDayBR(iso) {
+    var p = String(iso || '').split('-');
+    return p.length === 3 ? p[2] + '/' + p[1] : String(iso || '');
+  }
+  function visitSelect(sec, opts) {
+    opts = opts || {};
+    var sel = select([['', 'Carregando visitas…']]);
+    sel.disabled = true;
+    var byId = {};
+    var seq = 0;
+    function load() {
+      var my = ++seq;
+      var de = todaySP();
+      var ateDate = new Date(de + 'T12:00:00'); ateDate.setDate(ateDate.getDate() + 7);
+      var ate = ateDate.toISOString().slice(0, 10);
+      return Promise.all(VISIT_MODULES.map(function (mod) {
+        return get('/visitantes/' + mod + '?de=' + de + '&ate=' + ate + '&limit=200')
+          .then(rowsOf, function () { return []; });
+      })).then(function (lists) {
+        if (my !== seq) return false;
+        var visits = [].concat.apply([], lists)
+          .filter(function (v) { return v && v.id && [2, 4, 5].indexOf(Number(v.status)) < 0; })
+          .sort(function (a, b) {
+            return String(a.data || '').localeCompare(String(b.data || '')) ||
+              String(a.hora || '').localeCompare(String(b.hora || ''));
+          });
+        byId = {};
+        sel.textContent = '';
+        var first = el('option', null, visits.length
+          ? (opts.optional ? 'Sem visita vinculada' : 'Selecione a visita')
+          : 'Nenhuma visita agendada hoje ou nos próximos 7 dias');
+        first.value = ''; sel.appendChild(first);
+        visits.forEach(function (v) {
+          byId[v.id] = v;
+          var op = el('option', null, (v.nome || 'Visitante') + ' · ' + fmtDayBR(v.data) +
+            (v.hora ? ' às ' + v.hora : '') + (v.unidade ? ' · ' + v.unidade : ''));
+          op.value = v.id; sel.appendChild(op);
+        });
+        sel.disabled = !visits.length && !opts.optional;
+        if (!visits.length && sec) {
+          sec.say('Nenhuma visita agendada hoje ou nos próximos 7 dias. Agende a visita na agenda primeiro.', 'erro');
+        }
+        return true;
+      });
+    }
+    return { el: sel, load: load, selected: function () { return byId[sel.value] || null; } };
+  }
+  // Resumo IA: só texto humano (o campo texto e as listas já escritas pelo servidor).
+  // Nunca despejar o objeto/JSON bruto abaixo do texto.
   function insightBlock(sec, data, meta) {
     var out = el('div', 'kac-tech-result');
     if (meta && (meta.migrationPending || meta.ocorrenciasIndisponiveis)) {
       out.appendChild(el('p', 'kac-tech-msg kac-tech-msg-erro',
         'Aviso: parte dos dados ainda não está ativa neste servidor (migração pendente); o resumo pode estar incompleto.'));
     }
-    if (data && data.texto) out.appendChild(el('p', 'kac-tech-lead', data.texto));
-    out.appendChild(renderValue(data, 0));
+    data = data || {};
+    var hasContent = false;
+    if (data.texto) { out.appendChild(el('p', 'kac-tech-lead', data.texto)); hasContent = true; }
+    if (Array.isArray(data.padroes)) {
+      if (data.padroes.length) {
+        var ul = el('ul', 'kac-tech-kv-list');
+        data.padroes.slice(0, 30).forEach(function (p) {
+          if (p && p.texto) ul.appendChild(el('li', null, p.texto));
+        });
+        if (ul.children.length) { out.appendChild(ul); hasContent = true; }
+      } else if (!data.texto) {
+        out.appendChild(el('p', 'kac-tech-lead', 'Nenhum padrão detectado no histórico recente.'));
+        hasContent = true;
+      }
+    }
+    if (Array.isArray(data.proximasJanelas) && data.proximasJanelas.length) {
+      out.appendChild(el('p', 'kac-tech-label', 'Próximas janelas de pico previstas:'));
+      var janelas = el('ul', 'kac-tech-kv-list');
+      data.proximasJanelas.slice(0, 10).forEach(function (j) {
+        if (!j) return;
+        janelas.appendChild(el('li', null,
+          [j.diaSemanaLabel, fmtDayBR(j.data), j.janela ? 'das ' + j.janela : '',
+           j.visitasEsperadas != null ? 'cerca de ' + String(j.visitasEsperadas).replace('.', ',') + ' visita(s)' : '']
+            .filter(Boolean).join(' · ')));
+      });
+      out.appendChild(janelas); hasContent = true;
+    }
+    if (!hasContent) out.appendChild(el('p', 'kac-tech-lead', 'Sem dados suficientes para este resumo ainda.'));
     sec.el.appendChild(out);
     return out;
   }
@@ -252,7 +326,9 @@
     var sec = section('Reconhecimento de placa por IA',
       'Fotografe ou envie a foto da placa. A IA lê e cruza com as visitas de hoje, mas nenhuma leitura libera sozinha: o operador confirma na portaria.');
     var foto = null;
-    var preview = el('img', 'kac-tech-photo'); preview.alt = 'Foto da placa enviada para leitura'; preview.hidden = true;
+    // Sem foto: img hidden e alt vazio (alt só com foto, senão o navegador mostra o
+    // placeholder quebrado "Foto da placa enviada" mesmo sem upload).
+    var preview = el('img', 'kac-tech-photo'); preview.alt = ''; preview.hidden = true;
     var row = el('div', 'kac-tech-actions');
     var btnCam = btn('kac-tech-btn kac-tech-btn-outline', '📷 Tirar foto');
     var btnUp = btn('kac-tech-btn kac-tech-btn-outline', '📁 Enviar foto');
@@ -296,7 +372,8 @@
     function setFoto(dataUrl) {
       foto = dataUrl || null;
       preview.hidden = !foto;
-      if (foto) preview.src = foto; else preview.removeAttribute('src');
+      if (foto) { preview.src = foto; preview.alt = 'Foto da placa enviada para leitura'; }
+      else { preview.removeAttribute('src'); preview.alt = ''; }
       btnRead.disabled = !foto;
       sec.say(foto ? 'Foto pronta. Toque em “Ler placa com IA”.' : '');
       if (foto && root.KacPlateCamera && root.KacPlateCamera.ocrLocal) {
@@ -349,14 +426,17 @@
     var geo = checkbox('Enviar minha localização junto (se o aparelho permitir)');
     geo.box.checked = true;
     var panicBtn = btn('kac-tech-btn kac-tech-btn-panic', '🚨 Acionar pânico');
-    var armed = false, armTimer = null;
+    var armed = false, armTimer = null, armTick = null;
+    var ARM_SECONDS = 20;
     var listWrap = el('div');
     var btnRefresh = btn('kac-tech-btn kac-tech-btn-outline', 'Atualizar alertas');
 
     function disarm() {
       armed = false; panicBtn.textContent = '🚨 Acionar pânico';
       panicBtn.classList.remove('kac-tech-armed');
+      panicBtn.removeAttribute('aria-label');
       if (armTimer) { clearTimeout(armTimer); armTimer = null; }
+      if (armTick) { clearInterval(armTick); armTick = null; }
     }
     function position() {
       if (!geo.box.checked || !root.navigator || !root.navigator.geolocation) return Promise.resolve(null);
@@ -367,9 +447,12 @@
           { timeout: 6000, maximumAge: 60000 });
       });
     }
+    var loadSeq = 0;
     function load() {
+      var seq = ++loadSeq;
       sec.say('Carregando alertas…');
       return get('/operacao/panico?status=aberto').then(function (r) {
+        if (seq !== loadSeq) return false;
         var rows = rowsOf(r);
         listWrap.textContent = '';
         listWrap.appendChild(el('h4', 'kac-tech-sub', 'Alertas abertos (' + rows.length + ')'));
@@ -386,16 +469,22 @@
           });
           li.appendChild(resolveBtn);
         }));
-        sec.say('');
-      }).catch(function (e) { sec.fail(e); });
+        sec.say(''); return true;
+      }).catch(function (e) { if (seq === loadSeq) sec.fail(e); return false; });
     }
     panicBtn.addEventListener('click', function () {
       if (!armed) {
         armed = true;
-        panicBtn.textContent = 'Toque de novo para CONFIRMAR o alerta';
+        var left = ARM_SECONDS;
         panicBtn.classList.add('kac-tech-armed');
-        sec.say('Confirme tocando de novo no botão em até 6 segundos. Nada foi enviado ainda.', 'erro');
-        armTimer = setTimeout(function () { disarm(); sec.say('Alerta cancelado: nada foi enviado.'); }, 6000);
+        panicBtn.setAttribute('aria-label', 'Confirmar alerta de pânico (toque de novo)');
+        panicBtn.textContent = 'Toque de novo para CONFIRMAR o alerta (' + left + 's)';
+        sec.say('Confirme tocando de novo no botão em até ' + ARM_SECONDS + ' segundos. Nada foi enviado ainda.', 'erro');
+        armTick = setInterval(function () {
+          left -= 1;
+          if (left > 0) panicBtn.textContent = 'Toque de novo para CONFIRMAR o alerta (' + left + 's)';
+        }, 1000);
+        armTimer = setTimeout(function () { disarm(); sec.say('Alerta cancelado: nada foi enviado.'); }, ARM_SECONDS * 1000);
         return;
       }
       disarm();
@@ -487,12 +576,15 @@
     var btnSave = el('button', 'kac-tech-btn kac-tech-btn-primary', 'Registrar'); btnSave.type = 'submit';
     form.append(grid, field('Observação', observacao), btnSave);
 
+    var loadSeq = 0;
     function load() {
+      var seq = ++loadSeq;
       var q = [];
       if (fStatus.value) q.push('status=' + encodeURIComponent(fStatus.value));
       if (fTipo.value) q.push('tipo=' + encodeURIComponent(fTipo.value));
       sec.say('Carregando…');
       return get('/operacao/encomendas' + (q.length ? '?' + q.join('&') : '')).then(function (r) {
+        if (seq !== loadSeq) return false;
         var rows = rowsOf(r);
         listWrap.textContent = '';
         listWrap.appendChild(el('h4', 'kac-tech-sub', 'Recebidos (' + rows.length + ')'));
@@ -527,8 +619,8 @@
           });
           li.append(toggle, wform);
         }));
-        sec.say('');
-      }).catch(function (e) { sec.fail(e); });
+        sec.say(''); return true;
+      }).catch(function (e) { if (seq === loadSeq) sec.fail(e); return false; });
     }
     form.addEventListener('submit', function (ev) {
       ev.preventDefault();
@@ -539,10 +631,11 @@
       if (unidade.value.trim()) payload.unidade = unidade.value.trim();
       if (rastreio.value.trim()) payload.codigo_rastreio = rastreio.value.trim();
       if (observacao.value.trim()) payload.observacao = observacao.value.trim();
-      busy(btnSave, post('/operacao/encomendas', payload)).then(function () {
-        sec.say('Recebimento registrado.', 'ok');
+      busy(btnSave, post('/operacao/encomendas', payload).then(function () {
         descricao.value = ''; destinatario.value = ''; remetente.value = ''; rastreio.value = ''; observacao.value = '';
-        load();
+        return load();
+      })).then(function (refreshed) {
+        sec.say(refreshed ? 'Recebimento registrado.' : 'Recebimento registrado, mas a lista não atualizou. Toque em Atualizar lista.', 'ok');
       }).catch(function (e) { sec.fail(e); });
     });
     btnRefresh.addEventListener('click', function () { busy(btnRefresh, load()); });
@@ -576,10 +669,13 @@
     var btnCreate = el('button', 'kac-tech-btn kac-tech-btn-outline', 'Criar checkpoint'); btnCreate.type = 'submit';
     form.append(grid, btnCreate);
 
+    var loadSeq = 0;
     function load() {
+      var seq = ++loadSeq;
       sec.say('Carregando…');
       return Promise.all([
         get('/operacao/ronda/checkpoints').then(function (r) {
+          if (seq !== loadSeq) return;
           var rows = rowsOf(r);
           cpWrap.textContent = '';
           cpWrap.appendChild(el('h4', 'kac-tech-sub', 'Checkpoints (' + rows.length + ')'));
@@ -592,6 +688,7 @@
           }));
         }),
         get('/operacao/ronda').then(function (r) {
+          if (seq !== loadSeq) return;
           var rows = rowsOf(r);
           roundsWrap.textContent = '';
           roundsWrap.appendChild(el('h4', 'kac-tech-sub', 'Passagens recentes (' + rows.length + ')'));
@@ -600,15 +697,19 @@
               [rd.checkpoint_codigo, fmtDateTime(rd.created_at), rd.temFoto ? 'com foto' : ''].filter(Boolean).join(' · '));
           }));
         })
-      ]).then(function () { sec.say(''); }).catch(function (e) { sec.fail(e); });
+      ]).then(function () { if (seq === loadSeq) sec.say(''); return seq === loadSeq; })
+        .catch(function (e) { if (seq === loadSeq) sec.fail(e); return false; });
     }
     btnRegister.addEventListener('click', function () {
       var code = codigo.value.trim();
       if (code.length < 3) { sec.say('Informe o código do checkpoint.', 'erro'); codigo.focus(); return; }
-      busy(btnRegister, post('/operacao/ronda/registrar', { checkpointCode: code })).then(function (r) {
-        var d = r.data || {};
-        sec.say('Passagem registrada em ' + (d.checkpoint_nome || code) + '.', 'ok');
-        codigo.value = ''; load();
+      var nomeCheckpoint = code;
+      busy(btnRegister, post('/operacao/ronda/registrar', { checkpointCode: code }).then(function (r) {
+        nomeCheckpoint = (r.data || {}).checkpoint_nome || code;
+        codigo.value = ''; return load();
+      })).then(function (refreshed) {
+        sec.say('Passagem registrada em ' + nomeCheckpoint + '.' +
+          (refreshed ? '' : ' A lista não atualizou; toque em Atualizar.'), 'ok');
       }).catch(function (e) { sec.fail(e); });
     });
     codigo.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); btnRegister.click(); } });
@@ -618,10 +719,13 @@
       var payload = { nome: nome.value.trim() };
       if (novoCodigo.value.trim()) payload.codigo = novoCodigo.value.trim();
       if (local.value.trim()) payload.local = local.value.trim();
-      busy(btnCreate, post('/operacao/ronda/checkpoints', payload)).then(function (r) {
-        var d = r.data || {};
-        sec.say('Checkpoint criado. Código para o QR/NFC: ' + (d.codigo || '—'), 'ok');
-        nome.value = ''; novoCodigo.value = ''; local.value = ''; load();
+      var codigoCriado = '—';
+      busy(btnCreate, post('/operacao/ronda/checkpoints', payload).then(function (r) {
+        codigoCriado = (r.data || {}).codigo || '—';
+        nome.value = ''; novoCodigo.value = ''; local.value = ''; return load();
+      })).then(function (refreshed) {
+        sec.say('Checkpoint criado. Código para o QR/NFC: ' + codigoCriado +
+          (refreshed ? '' : ' A lista não atualizou; toque em Atualizar.'), 'ok');
       }).catch(function (e) { sec.fail(e); });
     });
     btnRefresh.addEventListener('click', function () { busy(btnRefresh, load()); });
@@ -646,9 +750,12 @@
     var listWrap = el('div');
     var btnRefresh = btn('kac-tech-btn kac-tech-btn-outline', 'Atualizar lista');
 
+    var loadSeq = 0;
     function load() {
+      var seq = ++loadSeq;
       sec.say('Carregando…');
       return get('/operacao/plantao').then(function (r) {
+        if (seq !== loadSeq) return false;
         var rows = rowsOf(r);
         listWrap.textContent = '';
         listWrap.appendChild(el('h4', 'kac-tech-sub', 'Plantões (' + rows.length + ')'));
@@ -683,8 +790,8 @@
           });
           li.append(toggle, wform);
         }));
-        sec.say('');
-      }).catch(function (e) { sec.fail(e); });
+        sec.say(''); return true;
+      }).catch(function (e) { if (seq === loadSeq) sec.fail(e); return false; });
     }
     form.addEventListener('submit', function (ev) {
       ev.preventDefault();
@@ -692,9 +799,10 @@
       var payload = { responsavel_nome: responsavel.value.trim() };
       if (turno.value.trim()) payload.turno = turno.value.trim();
       if (observacao.value.trim()) payload.observacao = observacao.value.trim();
-      busy(btnOpen, post('/operacao/plantao', payload)).then(function () {
-        sec.say('Plantão aberto.', 'ok');
-        responsavel.value = ''; turno.value = ''; observacao.value = ''; load();
+      busy(btnOpen, post('/operacao/plantao', payload).then(function () {
+        responsavel.value = ''; turno.value = ''; observacao.value = ''; return load();
+      })).then(function (refreshed) {
+        sec.say(refreshed ? 'Plantão aberto.' : 'Plantão aberto, mas a lista não atualizou. Toque em Atualizar lista.', 'ok');
       }).catch(function (e) { sec.fail(e); });
     });
     btnRefresh.addEventListener('click', function () { busy(btnRefresh, load()); });
@@ -709,19 +817,31 @@
     var wrap = el('div', 'kac-tech-stack');
 
     var qr = section('Passe QR de visita',
-      'Gera um passe (token) para uma visita já agendada, válido na janela informada. O token aparece uma única vez.');
-    var visitId = input('text', { maxlength: '80', placeholder: 'ID da visita agendada' });
+      'Escolha a visita agendada (hoje e próximos 7 dias) e gere o passe (token), válido na janela informada. O token aparece uma única vez.');
+    var visitSel = visitSelect(qr);
+    var btnVisits = btn('kac-tech-btn kac-tech-btn-outline', 'Atualizar visitas');
     var inicio = input('datetime-local'); inicio.value = localInputValue(new Date());
     var fim = input('datetime-local'); fim.value = localInputValue(Date.now() + 4 * 3600 * 1000);
     var maxUsos = input('number', { min: '1', max: '20', step: '1' }); maxUsos.value = '1';
     var btnQr = btn('kac-tech-btn kac-tech-btn-primary', 'Gerar passe QR');
     var qrOut = el('div');
     var qrGrid = el('div', 'kac-tech-grid');
-    qrGrid.append(field('ID da visita *', visitId), field('Válido de', inicio), field('Válido até', fim), field('Usos (1–20)', maxUsos));
+    qrGrid.append(field('Visita agendada *', visitSel.el, 'Nome e horário das visitas de hoje e dos próximos 7 dias.'),
+      field('Válido de', inicio), field('Válido até', fim), field('Usos (1–20)', maxUsos));
+    // Ao escolher a visita, a janela já vem do dia/hora dela (início no horário, fim +4h).
+    visitSel.el.addEventListener('change', function () {
+      var v = visitSel.selected();
+      if (!v || !v.data) return;
+      var start = new Date(v.data + 'T' + (v.hora || '08:00') + ':00');
+      if (isNaN(start)) return;
+      inicio.value = localInputValue(start);
+      fim.value = localInputValue(start.getTime() + 4 * 3600 * 1000);
+    });
+    btnVisits.addEventListener('click', function () { busy(btnVisits, visitSel.load()); });
     btnQr.addEventListener('click', function () {
-      if (!visitId.value.trim()) { qr.say('Informe o ID da visita.', 'erro'); visitId.focus(); return; }
+      if (!visitSel.el.value) { qr.say('Selecione a visita agendada para gerar o passe.', 'erro'); visitSel.el.focus(); return; }
       if (!inicio.value || !fim.value || fim.value <= inicio.value) { qr.say('A janela de validade precisa ter fim depois do início.', 'erro'); fim.focus(); return; }
-      var payload = { visitId: visitId.value.trim(), inicio: new Date(inicio.value).toISOString(),
+      var payload = { visitId: visitSel.el.value, inicio: new Date(inicio.value).toISOString(),
         fim: new Date(fim.value).toISOString(), maxUsos: Number(maxUsos.value) || 1 };
       busy(btnQr, post('/plataforma/qr', payload)).then(function (r) {
         var d = r.data || {};
@@ -731,7 +851,9 @@
         qr.say('Passe QR gerado.', 'ok');
       }).catch(function (e) { qr.fail(e); });
     });
-    qr.el.append(qrGrid, btnQr, qr.msg, qrOut);
+    var qrActions = el('div', 'kac-tech-actions'); qrActions.append(btnQr, btnVisits);
+    qr.el.append(qrGrid, qrActions, qr.msg, qrOut);
+    visitSel.load();
 
     var val = section('Validar passe QR na portaria',
       'Cole o token apresentado pelo visitante. Validar consome 1 uso do passe.');
@@ -757,22 +879,62 @@
     var preUnidade = input('text', { maxlength: '120', placeholder: 'Unidade/destino (opcional)' });
     var preDias = input('number', { min: '1', max: '30', step: '1' }); preDias.value = '7';
     var btnPre = btn('kac-tech-btn kac-tech-btn-outline', 'Gerar link de pré-cadastro');
+    var btnPreRefresh = btn('kac-tech-btn kac-tech-btn-outline', 'Atualizar links');
     var preOut = el('div');
+    var preList = el('div');
+    var preSeq = 0;
+    function loadPre() {
+      var seq = ++preSeq;
+      return get('/plataforma/pre-cadastro').then(function (r) {
+        if (seq !== preSeq) return false;
+        var rows = rowsOf(r);
+        preList.textContent = '';
+        preList.appendChild(el('h4', 'kac-tech-sub', 'Links de pré-cadastro (' + rows.length + ')'));
+        preList.appendChild(rowList(rows, 'Nenhum link de pré-cadastro gerado ainda.', function (li, item) {
+          var label = item.revogado ? 'Revogado' : item.expirado ? 'Expirado'
+            : item.status === 'pendente' ? 'Preenchido' : item.status === 'aprovado' ? 'Aprovado'
+            : item.status === 'recusado' ? 'Recusado' : 'Aguardando preenchimento';
+          var kind = item.revogado || item.expirado || item.status === 'recusado' ? 'danger'
+            : item.status === 'pendente' || item.status === 'aprovado' ? 'ok' : 'warn';
+          rowMain(li, item.nome || (item.unidade ? 'Unidade ' + item.unidade : 'Link de pré-cadastro'),
+            [item.unidade ? 'unidade ' + item.unidade : '', 'gerado em ' + fmtDateTime(item.created_at),
+             item.revogado || item.expirado ? '' : 'expira em ' + fmtDateTime(item.expiraEm),
+             item.submitted_at ? 'preenchido em ' + fmtDateTime(item.submitted_at) : '']
+              .filter(Boolean).join(' · '),
+            badge(label, kind));
+          if (item.revogado || item.expirado) return;
+          var revoke = btn('kac-tech-btn kac-tech-btn-outline kac-tech-btn-danger-text', 'Revogar link');
+          confirmInline(revoke, 'Revogar este link? Ele para de funcionar na hora.', 'Sim, revogar', function () {
+            return del('/plataforma/pre-cadastro/' + encodeURIComponent(item.id))
+              .then(function () { return loadPre(); })
+              .then(function () { pre.say('Link de pré-cadastro revogado.', 'ok'); })
+              .catch(function (e) { pre.fail(e); });
+          });
+          li.appendChild(revoke);
+        }));
+        return true;
+      }).catch(function (e) { if (seq === preSeq) pre.fail(e); return false; });
+    }
     var preGrid = el('div', 'kac-tech-grid');
     preGrid.append(field('Unidade', preUnidade), field('Validade em dias (1–30)', preDias));
     btnPre.addEventListener('click', function () {
       var payload = { validoDias: Number(preDias.value) || 7 };
       if (preUnidade.value.trim()) payload.unidade = preUnidade.value.trim();
-      busy(btnPre, post('/plataforma/pre-cadastro/link', payload)).then(function (r) {
+      busy(btnPre, post('/plataforma/pre-cadastro/link', payload).then(function (r) {
         var d = r.data || {};
         var link = root.location.origin + (d.caminho || ('/publico/pre-cadastro/' + (d.token || '')));
         preOut.textContent = '';
         preOut.appendChild(secretBox(pre, 'Link de pré-cadastro (copie agora)', link,
           'Expira em ' + fmtDateTime(d.expiraEm) + '. Envie pelo seu celular; o sistema não envia nada.'));
-        pre.say('Link gerado.', 'ok');
+        return loadPre();
+      })).then(function (refreshed) {
+        pre.say(refreshed ? 'Link gerado.' : 'Link gerado, mas a lista não atualizou. Toque em Atualizar links.', 'ok');
       }).catch(function (e) { pre.fail(e); });
     });
-    pre.el.append(preGrid, btnPre, pre.msg, preOut);
+    btnPreRefresh.addEventListener('click', function () { busy(btnPreRefresh, loadPre()); });
+    var preActions = el('div', 'kac-tech-actions'); preActions.append(btnPre, btnPreRefresh);
+    pre.el.append(preGrid, preActions, pre.msg, preOut, preList);
+    loadPre();
 
     var mor = section('Link do morador',
       'Acesso do morador da unidade para ver visitas/encomendas e autorizar. Aparece uma única vez.');
@@ -806,9 +968,10 @@
       'A pessoa assina no quadro abaixo e confirma o aceite do termo de privacidade. Sem aceite, nada é gravado.');
     var pessoa = input('text', { maxlength: '120', placeholder: 'Nome de quem assina' });
     var termo = input('text', { maxlength: '40' }); termo.value = '1.0';
-    var visitId = input('text', { maxlength: '80', placeholder: 'Opcional' });
+    var visitSel = visitSelect(sec, { optional: true });
     var grid = el('div', 'kac-tech-grid');
-    grid.append(field('Pessoa *', pessoa), field('Versão do termo *', termo), field('ID da visita', visitId));
+    grid.append(field('Pessoa *', pessoa), field('Versão do termo *', termo),
+      field('Visita vinculada (opcional)', visitSel.el, 'Visitas de hoje e dos próximos 7 dias.'));
 
     var canvas = el('canvas', 'kac-tech-canvas');
     canvas.width = 640; canvas.height = 220;
@@ -852,8 +1015,11 @@
     var listWrap = el('div');
     var btnRefresh = btn('kac-tech-btn kac-tech-btn-outline', 'Atualizar recentes');
 
+    var loadSeq = 0;
     function load() {
+      var seq = ++loadSeq;
       return get('/operacao/assinaturas').then(function (r) {
+        if (seq !== loadSeq) return false;
         var rows = rowsOf(r);
         listWrap.textContent = '';
         listWrap.appendChild(el('h4', 'kac-tech-sub', 'Assinaturas recentes (' + rows.length + ')'));
@@ -862,7 +1028,8 @@
             ['termo ' + (s.termo_versao || '—'), fmtDateTime(s.created_at), s.visit_id ? 'visita vinculada' : ''].filter(Boolean).join(' · '),
             badge('Aceite LGPD', 'ok'));
         }));
-      }).catch(function (e) { sec.fail(e); });
+        return true;
+      }).catch(function (e) { if (seq === loadSeq) sec.fail(e); return false; });
     }
     btnClear.addEventListener('click', function () { clearCanvas(); sec.say('Quadro limpo. Assine de novo.'); canvas.focus(); });
     btnSave.addEventListener('click', function () {
@@ -872,16 +1039,20 @@
       if (!aceite.box.checked) { sec.say('É obrigatório marcar o aceite do termo de privacidade (LGPD).', 'erro'); aceite.box.focus(); return; }
       var payload = { pessoaNome: pessoa.value.trim(), termoVersao: termo.value.trim(),
         aceiteLgpd: true, assinaturaDataUrl: canvas.toDataURL('image/png') };
-      if (visitId.value.trim()) payload.visitId = visitId.value.trim();
-      busy(btnSave, post('/operacao/assinaturas', payload)).then(function () {
-        sec.say('Assinatura salva com aceite LGPD registrado.', 'ok');
-        pessoa.value = ''; visitId.value = ''; aceite.box.checked = false; clearCanvas(); load();
+      if (visitSel.el.value) payload.visitId = visitSel.el.value;
+      busy(btnSave, post('/operacao/assinaturas', payload).then(function () {
+        pessoa.value = ''; visitSel.el.value = ''; aceite.box.checked = false; clearCanvas();
+        return load();
+      })).then(function (refreshed) {
+        sec.say(refreshed ? 'Assinatura salva com aceite LGPD registrado.'
+          : 'Assinatura salva, mas a lista não atualizou. Toque em Atualizar recentes.', 'ok');
       }).catch(function (e) { sec.fail(e); });
     });
     btnRefresh.addEventListener('click', function () { busy(btnRefresh, load()); });
     var refreshRow = el('div', 'kac-tech-actions'); refreshRow.appendChild(btnRefresh);
     sec.el.append(grid, field('Assinatura *', canvas, 'Desenhe com o dedo ou o mouse dentro do quadro branco.'),
       aceite.wrap, actions, sec.msg, listWrap, refreshRow);
+    visitSel.load();
     load();
     return sec.el;
   }
@@ -909,9 +1080,12 @@
     var btnRefresh = btn('kac-tech-btn kac-tech-btn-outline', 'Atualizar cadastros');
     var btnVerify = btn('kac-tech-btn kac-tech-btn-outline', 'Testar verificação');
 
+    var loadSeq = 0;
     function load() {
+      var seq = ++loadSeq;
       sec.say('Carregando cadastros…');
       return get('/facial/cadastros').then(function (r) {
+        if (seq !== loadSeq) return false;
         var rows = rowsOf(r);
         var configured = !!(r.meta && r.meta.providerConfigured);
         providerMsg.textContent = configured
@@ -930,21 +1104,21 @@
               badge(group[0] === 'Autorizados' ? 'Autorizado' : 'Bloqueado', group[2]));
             var remove = btn('kac-tech-btn kac-tech-btn-outline kac-tech-btn-danger-text', 'Excluir',
               'Excluir cadastro facial de ' + (c.person_name || c.person_id || 'pessoa'));
-            remove.addEventListener('click', function () {
-              if (!root.confirm('Excluir este cadastro facial? A pessoa sai da lista.')) return;
-              busy(remove, del('/facial/cadastros/' + encodeURIComponent(c.id))).then(function () {
-                sec.say('Cadastro facial excluído.', 'ok'); load();
-              }).catch(function (e) { sec.fail(e); });
+            confirmInline(remove, 'Excluir este cadastro facial? A pessoa sai da lista.', 'Sim, excluir', function () {
+              return del('/facial/cadastros/' + encodeURIComponent(c.id)).then(function () { return load(); })
+                .then(function () { sec.say('Cadastro facial excluído.', 'ok'); })
+                .catch(function (e) { sec.fail(e); });
             });
             li.appendChild(remove);
           }));
         });
-        sec.say('');
+        sec.say(''); return true;
       }).catch(function (e) {
+        if (seq !== loadSeq) return false;
         providerMsg.textContent = isMigrationPending(e)
           ? 'Cadastro facial ainda não ativo neste servidor (migração pendente).'
           : 'Não foi possível verificar o provedor facial agora.';
-        sec.fail(e);
+        sec.fail(e); return false;
       });
     }
     form.addEventListener('submit', function (ev) {
@@ -959,9 +1133,13 @@
       var payload = { nome: nome.value.trim(), lista: lista.value, consentimento: true };
       if (personId.value.trim()) payload.personId = personId.value.trim();
       if (providerRef.value.trim()) payload.providerRef = providerRef.value.trim();
-      busy(btnSave, post('/facial/cadastros', payload)).then(function () {
-        sec.say('Cadastro facial salvo na lista de ' + (lista.value === 'bloqueado' ? 'bloqueados' : 'autorizados') + '.', 'ok');
-        nome.value = ''; personId.value = ''; providerRef.value = ''; consent.box.checked = false; load();
+      var listaSalva = lista.value;
+      busy(btnSave, post('/facial/cadastros', payload).then(function () {
+        nome.value = ''; personId.value = ''; providerRef.value = ''; consent.box.checked = false;
+        return load();
+      })).then(function (refreshed) {
+        sec.say('Cadastro facial salvo na lista de ' + (listaSalva === 'bloqueado' ? 'bloqueados' : 'autorizados') + '.' +
+          (refreshed ? '' : ' A lista não atualizou; toque em Atualizar cadastros.'), 'ok');
       }).catch(function (e) { sec.fail(e); });
     });
     btnRefresh.addEventListener('click', function () { busy(btnRefresh, load()); });
@@ -1009,11 +1187,16 @@
           keyOut.textContent = '';
           keyOut.appendChild(secretBox(keys, 'Chave de API (copie agora — não aparece de novo)', d.chave || '',
             'Guarde em local seguro. Quem tiver a chave acessa a API com os escopos ' + escopos.join(', ') + '.'));
-          keyNome.value = ''; keys.say('Chave criada.', 'ok'); loadKeys();
+          keyNome.value = ''; return loadKeys();
+        }).then(function (refreshed) {
+          keys.say(refreshed ? 'Chave criada.' : 'Chave criada, mas a lista não atualizou.', 'ok');
         }).catch(function (e) { keys.fail(e); });
     });
+    var keysSeq = 0;
     function loadKeys() {
+      var seq = ++keysSeq;
       return get('/plataforma/api-keys').then(function (r) {
+        if (seq !== keysSeq) return false;
         var rows = rowsOf(r);
         keyList.textContent = '';
         keyList.appendChild(el('h4', 'kac-tech-sub', 'Chaves existentes (' + rows.length + ')'));
@@ -1025,15 +1208,15 @@
             badge(k.revogada ? 'Revogada' : 'Ativa', k.revogada ? 'danger' : 'ok'));
           if (k.revogada) return;
           var revoke = btn('kac-tech-btn kac-tech-btn-outline kac-tech-btn-danger-text', 'Revogar');
-          revoke.addEventListener('click', function () {
-            if (!root.confirm('Revogar esta chave? Integrações que a usam param de funcionar.')) return;
-            busy(revoke, del('/plataforma/api-keys/' + encodeURIComponent(k.id))).then(function () {
-              keys.say('Chave revogada.', 'ok'); loadKeys();
-            }).catch(function (e) { keys.fail(e); });
+          confirmInline(revoke, 'Revogar esta chave? Integrações que a usam param de funcionar.', 'Sim, revogar', function () {
+            return del('/plataforma/api-keys/' + encodeURIComponent(k.id)).then(function () { return loadKeys(); })
+              .then(function () { keys.say('Chave revogada.', 'ok'); })
+              .catch(function (e) { keys.fail(e); });
           });
           li.appendChild(revoke);
         }));
-      }).catch(function (e) { keys.fail(e); });
+        return true;
+      }).catch(function (e) { if (seq === keysSeq) keys.fail(e); return false; });
     }
 
     var hooks = section('Webhooks', 'Avisos automáticos para um endereço HTTPS público da sua integração. O secret aparece uma única vez. Só administradores.');
@@ -1056,11 +1239,16 @@
         if (d.secret) hookOut.appendChild(secretBox(hooks, 'Secret do webhook (copie agora — não aparece de novo)', d.secret,
           'Use para conferir a assinatura dos avisos recebidos.'));
         hookNome.value = ''; hookUrl.value = ''; hookEventos.value = '';
-        hooks.say('Webhook criado.', 'ok'); loadHooks();
+        return loadHooks();
+      }).then(function (refreshed) {
+        hooks.say(refreshed ? 'Webhook criado.' : 'Webhook criado, mas a lista não atualizou.', 'ok');
       }).catch(function (e) { hooks.fail(e); });
     });
+    var hooksSeq = 0;
     function loadHooks() {
+      var seq = ++hooksSeq;
       return get('/plataforma/webhooks').then(function (r) {
+        if (seq !== hooksSeq) return false;
         var rows = rowsOf(r);
         hookList.textContent = '';
         hookList.appendChild(el('h4', 'kac-tech-sub', 'Webhooks existentes (' + rows.length + ')'));
@@ -1070,15 +1258,15 @@
             badge(h.revogado ? 'Revogado' : 'Ativo', h.revogado ? 'danger' : 'ok'));
           if (h.revogado) return;
           var revoke = btn('kac-tech-btn kac-tech-btn-outline kac-tech-btn-danger-text', 'Revogar');
-          revoke.addEventListener('click', function () {
-            if (!root.confirm('Revogar este webhook? Os avisos para este endereço param.')) return;
-            busy(revoke, del('/plataforma/webhooks/' + encodeURIComponent(h.id))).then(function () {
-              hooks.say('Webhook revogado.', 'ok'); loadHooks();
-            }).catch(function (e) { hooks.fail(e); });
+          confirmInline(revoke, 'Revogar este webhook? Os avisos para este endereço param.', 'Sim, revogar', function () {
+            return del('/plataforma/webhooks/' + encodeURIComponent(h.id)).then(function () { return loadHooks(); })
+              .then(function () { hooks.say('Webhook revogado.', 'ok'); })
+              .catch(function (e) { hooks.fail(e); });
           });
           li.appendChild(revoke);
         }));
-      }).catch(function (e) { hooks.fail(e); });
+        return true;
+      }).catch(function (e) { if (seq === hooksSeq) hooks.fail(e); return false; });
     }
 
     var backup = section('Backup da empresa', 'Baixa um arquivo JSON com visitas, ocorrências e visitantes salvos (sem segredos). Só administradores.');
@@ -1104,16 +1292,19 @@
     var audit = section('Auditoria', 'Registro recente de ações na empresa (sem segredos). Só administradores.');
     var auditList = el('div');
     var btnAudit = btn('kac-tech-btn kac-tech-btn-outline', 'Atualizar auditoria');
+    var auditSeq = 0;
     function loadAudit() {
+      var seq = ++auditSeq;
       return get('/plataforma/auditoria?limit=50').then(function (r) {
+        if (seq !== auditSeq) return false;
         var rows = rowsOf(r);
         auditList.textContent = '';
         auditList.appendChild(rowList(rows, 'Nenhum registro de auditoria.', function (li, a) {
           rowMain(li, a.action || 'Ação',
             [[a.entity, a.entity_id].filter(Boolean).join(' '), fmtDateTime(a.created_at)].filter(Boolean).join(' · '));
         }));
-        audit.say(rows.length + ' registro(s) recentes.');
-      }).catch(function (e) { audit.fail(e); });
+        audit.say(rows.length + ' registro(s) recentes.'); return true;
+      }).catch(function (e) { if (seq === auditSeq) audit.fail(e); return false; });
     }
     btnAudit.addEventListener('click', function () { busy(btnAudit, loadAudit()); });
     audit.el.append(btnAudit, audit.msg, auditList);
@@ -1185,6 +1376,11 @@
     '.kac-tech-plate{font-size:1.6rem;letter-spacing:.08em}',
     '.kac-tech-lead{font-size:1rem;margin:0 0 10px}',
     '.kac-tech-photo{max-width:320px;width:100%;border-radius:12px;margin:12px 0;display:block}',
+    /* display:block acima venceria o [hidden] do navegador: hidden precisa ganhar sempre */
+    '.kac-tech-dialog [hidden]{display:none!important}',
+    '.kac-tech-confirm{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap}',
+    '.kac-tech-confirm-q{font-size:.92rem;font-weight:600}',
+    '.kac-tech-btn-danger{background:#b91c1c;color:#fff;border-color:transparent;font-weight:700}',
     '.kac-tech-secret{border:1px dashed var(--kac-primary,#d4b26a);border-radius:12px;padding:12px;margin:12px 0}',
     '.kac-tech-secret .kac-tech-input{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85rem}',
     '.kac-tech-kv{display:grid;grid-template-columns:minmax(120px,220px) 1fr;gap:6px 14px;margin:8px 0}',

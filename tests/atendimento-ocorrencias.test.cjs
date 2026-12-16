@@ -343,11 +343,11 @@ test('IA rota: contexto com atendimento e ocorrências da org; viewer sem nome d
   let sent = JSON.stringify(groq.at(-1));
   assert.match(sent, /atendimento_tipo\\":\\"online/); assert.match(sent, /Em atendimento/);
   assert.match(sent, /Portão lateral aberto/); assert.match(sent, /José Ávila/);
-  assert.ok(!sent.includes('Nome Secreto') && !sent.includes('base64'));
+  assert.ok(sent.includes('Nome Secreto') && !sent.includes('base64'), 'nome da visita p/ não-viewer, sem foto');
   r = await call('V', 'ai/chat', 'POST', { pergunta: 'resumo de hoje e ocorrências' });
   assert.equal(r.status, 200);
   sent = JSON.stringify(groq.at(-1));
-  assert.match(sent, /Portão lateral aberto/); assert.ok(!sent.includes('José Ávila'), 'viewer sem pessoa');
+  assert.match(sent, /Portão lateral aberto/); assert.ok(!sent.includes('José Ávila') && !sent.includes('Nome Secreto'), 'viewer sem pessoa nem nome de visita');
   delete process.env.KAC_AI; delete process.env.GROQ_API_KEY;
 });
 test('vetor: texto indexável e documento com status novo e atendimento; busca projeta atendimento', () => {
