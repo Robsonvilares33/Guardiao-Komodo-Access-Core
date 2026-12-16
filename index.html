@@ -11,7 +11,7 @@
     <link rel="stylesheet" href="src/ui/styles/kac-brand.css">
     <link rel="preload" href="/assets/fonts/poppins-400-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
-    <meta name="theme-color" content="#0d0d0d">
+    <meta name="theme-color" content="#0f1115">
     <link rel="icon" href="/assets/favicon-64.png" type="image/png" sizes="64x64">
     <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
 </head>
@@ -68,6 +68,7 @@
             <button type="button" class="btn-outline kac-inline-21349d3fb7" id="btnSavedVisitors" data-sv-module="empresarial">Visitantes salvos</button>
             <button type="button" class="btn-outline kac-inline-21349d3fb7" id="btnInvites" data-inv-module="empresarial">Convites</button>
             <button type="button" class="btn-outline kac-inline-21349d3fb7" id="btnAlerts">Avisos de chegada</button>
+            <button type="button" class="btn-outline kac-inline-21349d3fb7" id="btnOccurrences" data-occ-module="empresarial">Relatórios</button>
             <button class="btn-outline kac-inline-1da9facb4d" id="btnExportPDF">Exportar PDF do turno</button>
         </div>
     </div>
@@ -98,6 +99,7 @@
                 <button type="button" data-nav="saved">Visitantes salvos</button>
                 <button type="button" data-nav="invites">Convites de visita</button>
                 <button type="button" data-nav="alerts">Avisos de chegada</button>
+                <button type="button" data-nav="occurrences">Relatórios de ocorrência</button>
                 <button type="button" data-nav="dashboard">Dashboard</button>
                 <button type="button" data-nav="pdf">Exportar PDF do turno</button>
                 <button type="button" data-nav="config">Configurações</button>
@@ -122,6 +124,22 @@
                 </div>
                 <input id="idxF1" aria-label="Nome" type="text" class="form-control" data-field="nome" placeholder="Ex: Roberto Almeida" required>
                 <p id="svNote" class="sv-note" role="status" hidden></p>
+            </div>
+
+            <!-- ATENDIMENTO ONLINE/PRESENCIAL + STATUS INICIAL -->
+            <div class="form-group kac-atendimento">
+                <span class="kac-field-label" id="idxAtendimentoLabel">Tipo de atendimento</span>
+                <div class="kac-segmented" role="group" aria-labelledby="idxAtendimentoLabel">
+                    <button type="button" class="kac-seg active" data-kac-choice="atendimento_tipo" data-value="presencial" aria-pressed="true">Presencial</button>
+                    <button type="button" class="kac-seg" data-kac-choice="atendimento_tipo" data-value="online" aria-pressed="false">Online</button>
+                </div>
+                <input type="hidden" data-field="atendimento_tipo" value="presencial" data-default="presencial">
+                <label for="idxStatusInicial">Situação inicial</label>
+                <select id="idxStatusInicial" class="form-control" data-field="status_inicial" data-default="0">
+                    <option value="0" selected>Agendado</option>
+                    <option value="1">Aguardando</option>
+                    <option value="3">Em atendimento</option>
+                </select>
             </div>
 
             <!-- PLACA PRINCIPAL -->
@@ -331,6 +349,7 @@
   <script src="src/ui/LazyVendor.js"></script>
   <script src="src/ui/DayTabs.js"></script>
   <script src="src/ui/VisitStatus.js"></script>
+  <script src="src/ui/OccurrenceReports.js"></script>
   <script src="src/ui/MobileShell.js"></script>
   <script src="src/ui/HtmlSafety.js"></script>
   <script src="src/ui/init.js"></script>

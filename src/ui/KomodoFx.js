@@ -14,6 +14,22 @@
     return on;
   }
   document.addEventListener('visibilitychange', function () { document.body.classList.toggle('kac-fx-paused', document.hidden); });
+  // Spotlight dos cartões (identidade v2): brilho segue o dedo/mouse via --mx/--my.
+  // Só variáveis CSS (opacity no ::before); desligado com prefers-reduced-motion.
+  var spotQueued = false, spotEvent = null;
+  document.addEventListener('pointermove', function (e) {
+    if (reduced() || !e.target.closest) return;
+    var card = e.target.closest('.card'); if (!card) return;
+    spotEvent = { card: card, x: e.clientX, y: e.clientY };
+    if (spotQueued) return; spotQueued = true;
+    requestAnimationFrame(function () {
+      spotQueued = false; if (!spotEvent) return;
+      var r = spotEvent.card.getBoundingClientRect();
+      spotEvent.card.style.setProperty('--mx', (spotEvent.x - r.left) + 'px');
+      spotEvent.card.style.setProperty('--my', (spotEvent.y - r.top) + 'px');
+      spotEvent = null;
+    });
+  }, { passive: true });
   root.KomodoFx = {
     init: function (canvasId, opts) {
       var on = apply(canvasId, opts);

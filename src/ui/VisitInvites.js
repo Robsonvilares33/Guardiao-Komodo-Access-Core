@@ -18,7 +18,7 @@
   function plusDays(iso, n) { var d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
   function br(iso) { var p = String(iso || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] : iso; }
   var STATE = { active: 'Ativo', revoked: 'Revogado', expired: 'Expirado', used_up: 'Usado' };
-  var VISIT = { 0: 'Agendado', 1: 'Na portaria', 2: 'Saiu' };
+  var VISIT = { 0: 'Agendado', 1: 'Aguardando', 2: 'Concluído/Saiu', 3: 'Em atendimento', 4: 'Cancelado', 5: 'Faltou' }; // rótulos unificados (VisitStatus)
   function linkFor(token) { return root.location.origin + '/convite.html#t=' + token; }
   function copy(text) {
     if (root.navigator.clipboard && root.navigator.clipboard.writeText) return root.navigator.clipboard.writeText(text);

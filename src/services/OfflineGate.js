@@ -1,6 +1,6 @@
 /**
  * OfflineGate (achado 4) — portaria sem internet.
- * - Guarda a agenda do DIA (só campos mínimos: id, hora, nome, unidade, tipo, placa, status, data) CIFRADA com AES-GCM 256.
+ * - Guarda a agenda do DIA (só campos mínimos: id, hora, nome, unidade, tipo, placa, status (0..5), atendimento_tipo, data) CIFRADA com AES-GCM 256.
  * - Fila cifrada de check-in/check-out feitos sem rede; ao voltar a conexão, envia em ordem com "from" (o servidor recusa
  *   com 409 o que mudou em outro aparelho — nada é sobrescrito às cegas).
  * - A chave é gerada no aparelho, NÃO exportável (CryptoKey no IndexedDB). Tudo expira em 24 h e é apagado no logout.
@@ -8,7 +8,7 @@
  */
 (function (root) {
   'use strict';
-  var TTL = 24 * 60 * 60 * 1000, FIELDS = ['id', 'hora', 'nome', 'unidade', 'tipo', 'placa', 'status', 'data', 'dia', 'modulo'];
+  var TTL = 24 * 60 * 60 * 1000, FIELDS = ['id', 'hora', 'nome', 'unidade', 'tipo', 'placa', 'status', 'atendimento_tipo', 'data', 'dia', 'modulo'];
   function idbStore() {
     var dbp = null;
     function open() { if (dbp) return dbp; dbp = new Promise(function (ok, ko) { var r = root.indexedDB.open('kac-offline', 1); r.onupgradeneeded = function () { r.result.createObjectStore('kv'); }; r.onsuccess = function () { ok(r.result); }; r.onerror = function () { ko(r.error); }; }); return dbp; }
@@ -40,7 +40,7 @@
     };
     return api;
   }
-  root.KomodoOffline = { create: create, isNetworkError: function (e) { return !!(e && (e.network === true || (!e.status && /conectar/i.test(String(e.message || ''))))); } };
+  root.KomodoOffline = { create: create, FIELDS: FIELDS, isNetworkError: function (e) { return !!(e && (e.network === true || (!e.status && /conectar/i.test(String(e.message || ''))))); } };
   if (root.indexedDB && root.crypto && root.crypto.subtle) { try { root.komodoOffline = create(); } catch (_) {} }
   // Aviso discreto (aria-live) quando algo fica na fila ou é sincronizado.
   if (root.addEventListener && root.document) {

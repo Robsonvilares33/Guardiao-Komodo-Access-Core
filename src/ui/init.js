@@ -195,7 +195,8 @@ document.addEventListener('DOMContentLoaded', async function() {
                     placaAcompanhante: finalPlacaAcompanhante,
                     historico: histVal,
                     alerta: 0,
-                    status: 0
+                    atendimento_tipo: formData.atendimento_tipo === 'online' ? 'online' : 'presencial',
+                    status: [0, 1, 3].includes(parseInt(formData.status_inicial, 10)) ? parseInt(formData.status_inicial, 10) : 0
                 };
                 // Visitante salvo: guarda placa/cor/marca separadas para preencher a próxima visita (nada de documento).
                 var remember = document.getElementById('svRemember');
@@ -493,9 +494,10 @@ document.addEventListener('DOMContentLoaded', async function() {
             var statusBox = document.createElement('div');
             statusBox.className = 'status-box';
             statusBox.appendChild(window.VisitStatus.badge(item.status));
-            var nextBtn = window.VisitStatus.actionButton(item);
-            if (nextBtn) statusBox.appendChild(nextBtn);
+            window.VisitStatus.actionButtons(item).forEach(function (b) { statusBox.appendChild(b); });
             card.appendChild(statusBox);
+            // Badge Online/Presencial + horário da última mudança: fora da .status-box.
+            card.appendChild(window.VisitStatus.cardMeta(item));
 
             var header = document.createElement('div');
             header.className = 'card-header-inline';
@@ -717,6 +719,7 @@ document.addEventListener('DOMContentLoaded', async function() {
             placaAcompanhante: found ? found.placaAcompanhante : "",
             historico: saved && saved.observacao ? saved.observacao : found ? found.historico : "Adicionado via Agendamento Rápido",
             alerta: found ? found.alerta : 0,
+            atendimento_tipo: 'presencial',
             status: 0
         };
         if (saved) newRecord.visitante = { placa: saved.placa || '', cor: saved.cor || '', marca: saved.marca || '', tipo: saved.tipo || '' };

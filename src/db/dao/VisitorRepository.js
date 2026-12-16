@@ -3,6 +3,8 @@
  * Sem rede: cache de visitas/visitantes salvos + fila cifrada de criar/editar
  * (OfflineSync, SQLite no aparelho quando presente); servidor vence conflito
  * (409) com auditoria local. Foto da placa anexa se o servidor aceitar.
+ * Atendimento online/presencial + status 0..5 e relatórios de ocorrência
+ * (/ocorrencias) com fila offline occurrence-create/occurrence-update.
  */
 class VisitorRepository {
   static _remote() { return Boolean(window.authService?.isRemoteMode()); }
@@ -13,6 +15,26 @@ class VisitorRepository {
     const raw = String(dto.placa).split(' ')[0].trim();
     if (raw && raw !== 'Sem' && !VM.isValidMercosulOrOld(raw)) throw new Error('Formato de placa inválido. Use ABC-1234 ou ABC1D23.');
   }
+  static _normalizeVisit(dto) {
+    const out = { ...dto };
+    out.atendimento_tipo = out.atendimento_tipo === 'online' ? 'online' : 'presencial';
+    const st = Number(out.status);
+    out.status = Number.isInteger(st) && st >= 0 && st <= 5 ? st : 0;
+    return out;
+  }
+  static _photoBytes(dataUrl) {
+    const s = String(dataUrl || ''), i = s.indexOf(',');
+    if (i < 0) return s.length;
+    return Math.max(0, Math.floor((s.length - i - 1) * 3 / 4) - (s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0));
+  }
+  static _checkOccurrencePhoto(payload) {
+    if (payload && payload.foto && this._photoBytes(payload.foto) > 350 * 1024) {
+      const e = new Error('A foto passa de 350 KB mesmo comprimida. Tire outra foto mais de perto ou sem foto.');
+      e.status = 413; throw e;
+    }
+  }
+  static _isMigrationPending(e) { return !!(e && e.status === 503 && e.code === 'migration_pending'); }
+
   // POST com foto opcional: se o servidor recusar a foto, reenvia sem e guarda local.
   static async _postVisit(payload) {
     const field = (window.KacNative && window.KacNative.config.photoField) || 'fotoPlaca';
@@ -49,6 +71,7 @@ class VisitorRepository {
 
   static async save(visitorDTO) {
     let result;
+    visitorDTO = this._normalizeVisit(visitorDTO || {});
     this._validatePlate(visitorDTO);
     if (!visitorDTO.data) { const d = this._dateFor(visitorDTO.dia); if (d) visitorDTO = { ...visitorDTO, data: d }; }
     if (this._remote()) {
@@ -125,6 +148,8 @@ class VisitorRepository {
       if (op.type === 'delete') return window.apiService.delete('/visitantes/' + encodeURIComponent(op.id));
       if (op.type === 'reschedule') return window.apiService.put('/visitantes/' + encodeURIComponent(op.id) + '/reagendar', op.payload);
       if (op.type === 'status') return window.apiService.put('/visitantes/' + encodeURIComponent(op.id) + '/status', op.payload);
+      if (op.type === 'occurrence-create') return window.apiService.post('/ocorrencias', op.payload);
+      if (op.type === 'occurrence-update') return window.apiService.post('/ocorrencias/' + encodeURIComponent(op.id) + '/atualizacoes', op.payload);
       const e = new Error('Operação desconhecida: ' + op.type); e.status = 400; throw e;
     });
     if (r.sent || r.conflicts || r.failed) { try { window.dispatchEvent(new CustomEvent('kac:offline-synced', { detail: r })); } catch (_) {} }
@@ -152,7 +177,7 @@ class VisitorRepository {
       }
     }
     const status = Number(newStatus);
-    if (!Number.isInteger(status) || status < 0 || status > 2) throw new Error('Status inválido.');
+    if (!Number.isInteger(status) || status < 0 || status > 5) throw new Error('Status inválido.');
     if (opts.from !== undefined) { await window.dbService.init(); const cur = (await window.dbService.query('SELECT status FROM komodo_acessos WHERE id = ?', [id]))[0]; if (cur && Number(cur.status || 0) !== Number(opts.from)) { const e = new Error('Status alterado em outro aparelho.'); e.status = 409; throw e; } }
     await window.dbService.update('komodo_acessos', { id, status });
     return { id, status };
@@ -196,12 +221,52 @@ class VisitorRepository {
       .sort((a, b) => (a.data + (a.hora || '')).localeCompare(b.data + (b.hora || '')));
   }
 
+  /* Relatórios de ocorrência. Sem rede: occurrence-create/occurrence-update
+     entram na fila cifrada (foto ≤350 KB) e sobem sozinhos. Erro 503
+     migration_pending NÃO entra na fila nem finge que salvou: sobe p/ a tela
+     avisar que a migração 017 ainda não foi aplicada no servidor. */
+  static async listOccurrences(params = {}) {
+    const qs = ['search', 'de', 'ate', 'status', 'modulo']
+      .filter(k => params[k] !== undefined && params[k] !== null && String(params[k]).trim() !== '')
+      .map(k => k + '=' + encodeURIComponent(String(params[k]).trim())).join('&');
+    return window.apiService.get('/ocorrencias' + (qs ? '?' + qs : ''));
+  }
+  static async getOccurrence(id) {
+    return window.apiService.get('/ocorrencias/' + encodeURIComponent(id));
+  }
+  static async createOccurrence(payload) {
+    this._checkOccurrencePhoto(payload);
+    try { return await window.apiService.post('/ocorrencias', payload); }
+    catch (e) {
+      const sync = this._sync();
+      if (!sync || !this._isNet(e) || this._isMigrationPending(e)) throw e;
+      await sync.enqueue({ type: 'occurrence-create', modulo: payload && payload.modulo, payload });
+      try { window.dispatchEvent(new CustomEvent('kac:offline-queued')); } catch (_) {}
+      return { ...payload, queued: true, offline: true };
+    }
+  }
+  static async addOccurrenceUpdate(id, payload) {
+    this._checkOccurrencePhoto(payload);
+    try { return await window.apiService.post('/ocorrencias/' + encodeURIComponent(id) + '/atualizacoes', payload); }
+    catch (e) {
+      const sync = this._sync();
+      if (!sync || !this._isNet(e) || this._isMigrationPending(e)) throw e;
+      await sync.enqueue({ type: 'occurrence-update', id: String(id), payload });
+      try { window.dispatchEvent(new CustomEvent('kac:offline-queued')); } catch (_) {}
+      return { ...payload, report_id: String(id), queued: true, offline: true };
+    }
+  }
+  static async deleteOccurrence(id) {
+    return window.apiService.delete('/ocorrencias/' + encodeURIComponent(id));
+  }
+
   static async getIncidentReports(modulo = 'residencial') {
     const allData = await this.getAllByModule(modulo);
     return allData.filter(item => item.alerta === true || item.alerta === 1 || item.alerta === 'true' || item.alerta === '1');
   }
 }
-window.VisitorRepository = VisitorRepository;
+if (typeof window !== 'undefined') window.VisitorRepository = VisitorRepository;
+if (typeof module !== 'undefined') module.exports = VisitorRepository;
 
 // Achado 4: ao voltar a conexão (e ao abrir o app), envia a fila offline em ordem; conflitos (409) viram aviso, nada é sobrescrito.
 if (typeof window !== 'undefined' && window.addEventListener) {

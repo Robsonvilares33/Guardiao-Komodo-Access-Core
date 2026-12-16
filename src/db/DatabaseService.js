@@ -90,7 +90,9 @@ class DatabaseService {
         placaAcompanhante TEXT,
         historico TEXT,
         alerta INTEGER DEFAULT 0,
-        status INTEGER DEFAULT 0
+        status INTEGER DEFAULT 0,
+        atendimento_tipo TEXT NOT NULL DEFAULT 'presencial',
+        data TEXT
       );
       CREATE TABLE IF NOT EXISTS komodo_tbl_usuarios (
         id TEXT PRIMARY KEY,
@@ -113,6 +115,25 @@ class DatabaseService {
     `;
     if (this.sqlite) {
       await this.db.execute({ statements: v1 });
+      // Migração local segura (bancos antigos): adiciona só o que falta,
+      // sem apagar nada. atendimento_tipo/status 0..5 do atendimento
+      // online/presencial; data já era gravada pelo VisitorRepository.
+      await this._ensureColumn('komodo_acessos', 'atendimento_tipo', "TEXT NOT NULL DEFAULT 'presencial'");
+      await this._ensureColumn('komodo_acessos', 'data', 'TEXT');
+    }
+  }
+
+  async _ensureColumn(table, column, ddl) {
+    try {
+      const res = await this.db.query({ statement: `PRAGMA table_info(${table})`, values: [] });
+      const cols = (res && res.values) || [];
+      if (cols.some(c => c && c.name === column)) return false;
+      await this.db.execute({ statements: `ALTER TABLE ${table} ADD COLUMN ${column} ${ddl};` });
+      return true;
+    } catch (e) {
+      // Coluna já existente ou plugin sem PRAGMA: não derruba a abertura do app.
+      console.warn(`DatabaseService: migração ${table}.${column} ignorada:`, e && e.message);
+      return false;
     }
   }
 
@@ -160,7 +181,7 @@ class DatabaseService {
           } else {
               let arr = JSON.parse(localStorage.getItem(table) || '[]');
               const idx = arr.findIndex(item => String(item.id) === String(data.id));
-              if(idx >= 0) arr[idx] = data;
+              if(idx >= 0) arr[idx] = { ...arr[idx], ...data };
               localStorage.setItem(table, JSON.stringify(arr));
               return data;
           }
@@ -227,5 +248,6 @@ class DatabaseService {
   }
 }
 
-window.dbService = new DatabaseService();
+if (typeof window !== 'undefined') window.dbService = new DatabaseService();
+if (typeof module !== 'undefined') module.exports = DatabaseService;
 

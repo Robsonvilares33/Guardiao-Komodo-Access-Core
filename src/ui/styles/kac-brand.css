@@ -79,3 +79,127 @@ html body main.auth-card{box-sizing:border-box;max-width:100%;min-width:0}
 html body main.auth-card *{min-width:0}
 html body .adm-tabs{max-width:100%;overflow-x:auto;gap:0}
 html body .adm-tabs [role=tab]{flex:1 1 auto;padding:.5rem .35rem;font-size:.9375rem;white-space:nowrap;min-height:48px}
+
+
+/* ===== Identidade v2 (16/12/2026) — inspiração react-bits, código próprio vanilla.
+   Tema escuro Guardião Komodo: aurora sutil, borda gradiente, spotlight nos
+   cartões, micro-interações. Animações só transform/opacity; contraste AA. ===== */
+html body{--kac-aurora-gold:rgba(212,178,106,.14);--kac-aurora-teal:rgba(45,212,191,.10);--kac-aurora-violet:rgba(139,124,246,.10)}
+html body::before{content:'';position:fixed;inset:-25%;z-index:0;pointer-events:none;
+  background:radial-gradient(42% 34% at 22% 18%,var(--kac-aurora-gold),transparent 70%),
+             radial-gradient(38% 32% at 82% 12%,var(--kac-aurora-teal),transparent 70%),
+             radial-gradient(46% 38% at 68% 88%,var(--kac-aurora-violet),transparent 72%);
+  animation:kacAurora 36s ease-in-out infinite alternate}
+@keyframes kacAurora{from{transform:translate3d(-2%,-1%,0) scale(1)}to{transform:translate3d(2%,2%,0) scale(1.06)}}
+html body main{position:relative;z-index:1}
+html body input::placeholder,html body textarea::placeholder{color:#9aa3b2}
+
+/* Cartões da agenda: borda em gradiente + brilho que segue o dedo/mouse (spotlight) */
+html body .card{position:relative;overflow:hidden;border:1px solid transparent;border-radius:var(--kac-r-lg);
+  background:linear-gradient(180deg,var(--kac-surface-2),var(--kac-surface)) padding-box,
+             linear-gradient(135deg,rgba(212,178,106,.55),var(--kac-border) 42%,rgba(45,212,191,.35)) border-box;
+  box-shadow:inset 4px 0 0 rgba(212,178,106,.75),0 10px 30px rgba(0,0,0,.35)}
+html body .card.alerta{box-shadow:inset 4px 0 0 var(--kac-danger),0 10px 30px rgba(0,0,0,.35)}
+html body .card::before{content:'';position:absolute;inset:0;z-index:0;pointer-events:none;border-radius:inherit;opacity:0;transition:opacity .25s ease;
+  background:radial-gradient(240px circle at var(--mx,50%) var(--my,50%),rgba(212,178,106,.16),transparent 65%)}
+html body .card:hover::before,html body .card:focus-within::before{opacity:1}
+html body .card>*:not(.btn-delete-card):not(.status-box){position:relative;z-index:1}
+html body .card:hover{transform:translateY(-2px)}
+html body .card{transition:transform .18s ease,opacity .18s ease}
+
+/* Status da visita: caixa em fluxo (badge + avanço + Cancelar/Faltou cabem no celular) */
+html body .status-box{position:relative;z-index:1;display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;padding-right:48px}
+html body .status-badge{padding:4px 12px;border-radius:999px;font-size:var(--kac-fs-sm);font-weight:700;border:1px solid currentColor;background:rgba(255,255,255,.04)}
+html body .status-badge.status-0{color:#d7dde8}
+html body .status-badge.status-1{color:#fcd34d}
+html body .status-badge.status-2{color:#6ee7b7}
+html body .status-badge.status-3{color:#93c5fd}
+html body .status-badge.status-4{color:#fca5a5}
+html body .status-badge.status-5{color:#fdba74}
+html body .btn-status-next{min-height:48px;padding:8px 18px;border-radius:10px;font-weight:800;font-size:var(--kac-fs-md);cursor:pointer;border:0;transition:transform .15s ease,opacity .15s ease}
+html body .btn-status-next.status-next-0{background:#22c55e;color:#052e14}
+html body .btn-status-next.status-next-1{background:#60a5fa;color:#0a1f3d}
+html body .btn-status-next.status-next-3{background:#34d399;color:#04241a}
+html body .btn-status-secondary{min-height:48px;padding:8px 14px;border-radius:10px;font-weight:700;font-size:var(--kac-fs-sm);cursor:pointer;background:transparent;border:1px solid var(--kac-border);color:var(--kac-muted);transition:transform .15s ease,opacity .15s ease}
+html body .btn-status-to-4{color:#fca5a5}
+html body .btn-status-to-5{color:#fdba74}
+html body .btn-status-next:hover,html body .btn-status-secondary:hover{transform:translateY(-1px)}
+html body .btn-status-next:active,html body .btn-status-secondary:active{transform:scale(.98)}
+html body .visit-meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:4px}
+html body .atendimento-badge{padding:3px 11px;border-radius:999px;font-size:var(--kac-fs-sm);font-weight:700;border:1px solid currentColor}
+html body .atendimento-presencial{color:var(--kac-primary);background:rgba(212,178,106,.10)}
+html body .atendimento-online{color:#c4b5fd;background:rgba(139,124,246,.14)}
+html body .visit-status-time{font-size:var(--kac-fs-sm);color:var(--kac-muted)}
+
+/* Seletor Online/Presencial + situação inicial do formulário */
+html body .kac-field-label{display:block;font-size:var(--kac-fs-sm);font-weight:600;margin-bottom:6px}
+html body .kac-segmented{display:flex;gap:4px;padding:4px;border:1px solid var(--kac-border);border-radius:12px;background:var(--kac-bg);margin-bottom:12px}
+html body .kac-seg{flex:1;min-height:48px;border:0;border-radius:9px;background:transparent;color:var(--kac-muted);font-weight:700;font-size:var(--kac-fs-md);cursor:pointer;transition:transform .15s ease,opacity .15s ease}
+html body .kac-seg.active{background:linear-gradient(135deg,var(--kac-primary-hover),var(--kac-primary));color:var(--kac-on-primary)}
+html body .kac-seg:active{transform:scale(.98)}
+
+/* Micro-interações gerais */
+html body .btn-gold:active,html body .btn-outline:active,html body .tab:active{transform:scale(.98)}
+html body .btn-outline,html body .tab{transition:transform .15s ease,opacity .15s ease}
+html body .bottom-nav button:active,html body .bottom-nav summary:active{transform:scale(.96)}
+
+/* Login/conta, formulário e dashboard na mesma identidade */
+html body .login-card,html body .auth-card,html body .modal-content{border:1px solid transparent!important;border-radius:var(--kac-r-lg);
+  background:linear-gradient(180deg,var(--kac-surface-2),var(--kac-surface)) padding-box,
+             linear-gradient(150deg,rgba(212,178,106,.6),var(--kac-border) 45%,rgba(45,212,191,.35)) border-box!important;
+  box-shadow:0 18px 48px rgba(0,0,0,.5)!important}
+html body #dashModalOverlay canvas{background:var(--kac-surface-2);border:1px solid var(--kac-border);border-radius:var(--kac-r-md);padding:8px;box-sizing:border-box}
+html body .quick-add-module{border:1px solid transparent!important;
+  background:linear-gradient(180deg,var(--kac-surface-2),var(--kac-surface)) padding-box,
+             linear-gradient(135deg,rgba(212,178,106,.5),var(--kac-border) 50%,rgba(139,124,246,.35)) border-box!important}
+
+/* Relatórios de ocorrência */
+html body .occ-dialog{margin:auto;inset:0;width:min(640px,calc(100vw - 16px));max-height:calc(100dvh - 16px);padding:0;border:1px solid transparent;border-radius:var(--kac-r-lg);color:var(--kac-text);
+  background:linear-gradient(180deg,var(--kac-surface-2),var(--kac-surface)) padding-box,
+             linear-gradient(150deg,rgba(212,178,106,.6),var(--kac-border) 45%,rgba(45,212,191,.35)) border-box}
+html body .occ-dialog::backdrop{background:rgba(0,0,0,.68)}
+html body .occ-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--kac-border);position:sticky;top:0;background:var(--kac-surface);z-index:2;border-radius:var(--kac-r-lg) var(--kac-r-lg) 0 0}
+html body .occ-title{margin:0;font-size:var(--kac-fs-lg)}
+html body .occ-close{min-width:48px;min-height:48px;font-size:20px;background:transparent;color:var(--kac-text);border:1px solid var(--kac-border);border-radius:10px;cursor:pointer}
+html body .occ-body{padding:16px;display:flex;flex-direction:column;gap:12px}
+html body .occ-banner{margin:0;padding:12px 14px;border-radius:var(--kac-r-md);border:1px solid var(--kac-primary);background:rgba(212,178,106,.10);font-size:var(--kac-fs-sm)}
+html body .occ-banner-erro{border-color:var(--kac-danger);background:rgba(248,113,113,.10)}
+html body .occ-search{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+html body .occ-search .occ-field:first-child{grid-column:1/-1}
+html body .occ-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+html body .occ-field label{font-size:var(--kac-fs-sm);font-weight:600}
+html body .occ-field .form-control{width:100%;box-sizing:border-box}
+html body .occ-btn{min-height:48px;padding:10px 20px}
+html body .occ-new{align-self:flex-start}
+html body .occ-note{margin:0;color:var(--kac-muted);font-size:var(--kac-fs-sm);min-height:1.2em}
+html body .occ-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+html body .occ-item{display:flex;flex-direction:column;gap:4px;width:100%;text-align:left;padding:14px;border-radius:var(--kac-r-md);cursor:pointer;color:var(--kac-text);
+  border:1px solid transparent;background:linear-gradient(180deg,var(--kac-surface-2),var(--kac-surface)) padding-box,
+  linear-gradient(135deg,rgba(212,178,106,.4),var(--kac-border) 50%) border-box;transition:transform .15s ease,opacity .15s ease}
+html body .occ-item:hover{transform:translateY(-1px)}
+html body .occ-item:active{transform:scale(.99)}
+html body .occ-item-top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+html body .occ-item-title{font-size:var(--kac-fs-md);overflow-wrap:anywhere}
+html body .occ-item-meta{font-size:var(--kac-fs-sm);color:var(--kac-muted)}
+html body .occ-item-desc{font-size:var(--kac-fs-sm);color:var(--kac-text);overflow-wrap:anywhere}
+html body .occ-badge{padding:3px 11px;border-radius:999px;font-size:var(--kac-fs-sm);font-weight:700;border:1px solid currentColor;white-space:nowrap}
+html body .occ-status-aberto{color:#fcd34d}
+html body .occ-status-em_acompanhamento{color:#93c5fd}
+html body .occ-status-encerrado{color:#6ee7b7}
+html body .occ-form{display:flex;flex-direction:column;gap:12px}
+html body .occ-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+html body .occ-photo-preview,html body .occ-detail-photo{max-width:100%;max-height:320px;border-radius:var(--kac-r-md);border:1px solid var(--kac-border);object-fit:contain}
+html body .occ-detail{display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:var(--kac-r-md);border:1px solid var(--kac-border);background:var(--kac-surface)}
+html body .occ-detail-title{margin:0;font-size:var(--kac-fs-lg);overflow-wrap:anywhere}
+html body .occ-detail-desc{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+html body .occ-sub{margin:8px 0 0;font-size:var(--kac-fs-md)}
+html body .occ-timeline{list-style:none;margin:0;padding:0 0 0 18px;display:flex;flex-direction:column;gap:12px;border-left:2px solid var(--kac-border)}
+html body .occ-update{position:relative;display:flex;flex-direction:column;gap:6px;padding:12px;border-radius:var(--kac-r-md);border:1px solid var(--kac-border);background:var(--kac-surface)}
+html body .occ-update::before{content:'';position:absolute;left:-25px;top:18px;width:12px;height:12px;border-radius:50%;background:var(--kac-primary);box-shadow:0 0 0 4px rgba(212,178,106,.18)}
+html body .occ-danger{color:#fca5a5;border-color:rgba(248,113,113,.5)}
+@media (max-width:768px){html body .calendar-nav #btnOccurrences{display:none}html body .occ-search{grid-template-columns:1fr 1fr}}
+@media (prefers-reduced-motion:reduce){
+  html body::before{animation:none!important}
+  html body .card,html body .card::before,html body .btn-status-next,html body .btn-status-secondary,
+  html body .kac-seg,html body .occ-item,html body .btn-gold,html body .btn-outline{transition:none!important;transform:none!important}
+}

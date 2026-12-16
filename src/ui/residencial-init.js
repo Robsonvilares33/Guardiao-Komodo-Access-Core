@@ -208,7 +208,9 @@
                 
                 dto.historico = dto.observacao || ("Registro adicionado em " + new Date().toLocaleDateString('pt-BR'));
                 dto.alerta = 0;
-                dto.status = 0;
+                // Atendimento online/presencial + status inicial (morador: presencial/agendado).
+                dto.atendimento_tipo = dto.atendimento_tipo === 'online' ? 'online' : 'presencial';
+                dto.status = [0, 1, 3].includes(parseInt(dto.status_inicial, 10)) ? parseInt(dto.status_inicial, 10) : 0;
                 
                 // Ajusta o DTO final para o padrão da tabela
                 var recordToSave = {
@@ -224,7 +226,8 @@
                     placaAcompanhante: dto.placaAcompanhante,
                     historico: dto.historico,
                     alerta: 0,
-                    status: 0
+                    atendimento_tipo: dto.atendimento_tipo,
+                    status: dto.status
                 };
     
                 // Visitante salvo (só no cadastro de visitante; morador não entra). Documento nunca vai para o cadastro salvo.
@@ -496,9 +499,10 @@
             var statusBox = document.createElement('div');
             statusBox.className = 'status-box';
             statusBox.appendChild(window.VisitStatus.badge(item.status));
-            var nextBtn = window.VisitStatus.actionButton(item);
-            if (nextBtn) statusBox.appendChild(nextBtn);
+            window.VisitStatus.actionButtons(item).forEach(function (b) { statusBox.appendChild(b); });
             card.appendChild(statusBox);
+            // Badge Online/Presencial + horário da última mudança: fora da .status-box.
+            card.appendChild(window.VisitStatus.cardMeta(item));
 
             var header = document.createElement('div');
             header.className = 'card-header-inline';
@@ -739,7 +743,7 @@
             nome: source.nome, unidade: source.unidade, tipo: source.tipo, placa: source.placa,
             acompanhantes: source.acompanhantes || '0', placaAcompanhante: source.placaAcompanhante || '',
             historico: saved && saved.observacao ? saved.observacao : 'Agendamento rápido criado em ' + new Date().toLocaleDateString('pt-BR'),
-            alerta: source.alerta ? 1 : 0, status: 0
+            alerta: source.alerta ? 1 : 0, atendimento_tipo: 'presencial', status: 0
         };
         if (saved) recordToSave.visitante = { placa: saved.placa || '', cor: saved.cor || '', marca: saved.marca || '', tipo: saved.tipo || '' };
         try {

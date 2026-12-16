@@ -6,7 +6,8 @@
  *   no OfflineGate) antes de ir ao armazenamento — inclusive no SQLite.
  * - Cache: visitas do dia e visitantes salvos (TTL 7 dias; agenda do dia do
  *   OfflineGate continua existindo com TTL 24 h e campos mínimos).
- * - Fila: criar/editar/status/excluir offline, em ordem. Ao sincronizar, o
+ * - Fila: criar/editar/status/excluir offline + occurrence-create/occurrence-update
+ *   (relatórios de ocorrência, foto ≤350 KB dentro da fila cifrada), em ordem. Ao sincronizar, o
  *   SERVIDOR VENCE conflito (409): a operação local é descartada e registrada na
  *   auditoria local (auditLog), nunca sobrescreve o servidor às cegas.
  * - Erro de rede/5xx/401: para e mantém o resto da fila. Outro 4xx: descarta + audita.
@@ -78,6 +79,9 @@
         return JSON.parse(dec.decode(pt));
       } catch (_) { return null; }
     }
+    function photoBytes(dataUrl) { var str = String(dataUrl || ''), i = str.indexOf(','); return i < 0 ? str.length : Math.max(0, Math.floor((str.length - i - 1) * 3 / 4)); }
+    // Auditoria local nunca duplica a foto (350 KB) da operação.
+    function auditOp(op) { if (!op || !op.payload || !op.payload.foto) return op; var payload = Object.assign({}, op.payload); delete payload.foto; payload.temFoto = true; return Object.assign({}, op, { payload: payload }); }
     function emit() { api.pendingCount().then(function (n) { try { root.dispatchEvent(new root.CustomEvent('kac:sync-changed', { detail: { pending: n } })); } catch (_) {} }).catch(function () {}); }
     var seq = 0;
     var api = {
@@ -91,6 +95,9 @@
       queue: async function () { return (await open(await st().get('queue'))) || []; },
       pendingCount: async function () { return (await api.queue()).length; },
       enqueue: async function (op) {
+        if (op && (op.type === 'occurrence-create' || op.type === 'occurrence-update') && op.payload && op.payload.foto && photoBytes(op.payload.foto) > 350 * 1024) {
+          var err = new Error('Foto do relatório passa de 350 KB; não entrou na fila offline.'); err.status = 413; throw err;
+        }
         var q = await api.queue();
         var full = Object.assign({}, op, { opId: op.opId || ('op_' + now() + '_' + (++seq)), at: op.at || now(), attempts: 0 });
         q.push(full); await st().set('queue', await seal(q, TTL_QUEUE)); emit(); return full;
@@ -108,8 +115,8 @@
           var op = q[i]; op.attempts = (op.attempts || 0) + 1;
           try { var r = await send(op); sent++; results.push({ opId: op.opId, type: op.type, result: r }); }
           catch (e) {
-            if (e && e.status === 409) { conflicts++; await api.audit({ kind: 'conflict-server-wins', op: op, server: (e && (e.data || e.serverRow)) || null, message: e.message }); }
-            else if (e && e.status && e.status !== 401 && e.status < 500) { failed++; await api.audit({ kind: 'rejected', op: op, status: e.status, message: e.message }); }
+            if (e && e.status === 409) { conflicts++; await api.audit({ kind: 'conflict-server-wins', op: auditOp(op), server: (e && (e.data || e.serverRow)) || null, message: e.message }); }
+            else if (e && e.status && e.status !== 401 && e.status < 500) { failed++; await api.audit({ kind: 'rejected', op: auditOp(op), status: e.status, message: e.message }); }
             else { rest = q.slice(i); break; } // sem rede / 5xx / 401: mantém esta e as seguintes
           }
         }

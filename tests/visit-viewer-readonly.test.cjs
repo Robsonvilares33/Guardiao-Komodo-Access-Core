@@ -22,5 +22,5 @@ test('viewer: PUT status (marcar chegada) => 403 e o registro não muda',async()
   const r2=await invoke('visitantes/visit-v1/reagendar','PUT',{data:'2026-10-20',hora:'11:00'},h);assert.equal(r2.status,403);assert.equal(tables.komodo_acessos[0].data,'2026-10-19');
   const r3=await invoke('visitantes','POST',{modulo:'residencial',dia:'seg',hora:'10:30',nome:'X',unidade:'A-1',tipo:'visita',status:0},h);assert.equal(r3.status,403);assert.equal(tables.komodo_acessos.length,1);});
 test('operator: PUT status continua funcionando',async()=>{tables.komodo_acessos.splice(0,tables.komodo_acessos.length,{...VISIT});const h=await loginAs('operator');
-  const r=await invoke('visitantes/visit-v1/status','PUT',{status:2},h);assert.equal(r.status,200);assert.equal(tables.komodo_acessos[0].status,2);});
+  const r=await invoke('visitantes/visit-v1/status','PUT',{status:1},h);assert.equal(r.status,200);assert.equal(tables.komodo_acessos[0].status,1);});
 test.after(()=>{global.fetch=originalFetch;});
