@@ -9,9 +9,14 @@
  *   Nenhuma foto é enviada a IA paga por este módulo.
  * - A foto fica pendente (KacPlatePhoto.take) e o VisitorRepository a anexa no
  *   salvar se o servidor aceitar; senão guarda local (OfflineSync) e audita.
+ *
+ * Genérico (relatórios de ocorrência reutilizam): KacPlateCamera.capturePhoto
+ * ({source:'camera'|'upload'}) e compressPhoto(dataUrl) — JPEG redimensionado
+ * e recomprimido até caber em MAX_PHOTO_BYTES (350 KB), sem tocar na placa.
  */
 (function (root) {
   'use strict';
+  var MAX_PHOTO_BYTES = 350 * 1024;
   var VM = function () { return root.ValidationManager; };
   function mask(v) { return VM() && VM().formatPlate ? VM().formatPlate(v) : String(v || '').toUpperCase(); }
   function valid(v) { return !v || (VM() && VM().isValidMercosulOrOld(v)); }
@@ -23,6 +28,14 @@
     take: function () { var p = pending; pending = null; return p && p.dataUrl; },
     clear: function () { pending = null; }
   };
+
+  // Tamanho aproximado em bytes do conteúdo de uma data URL base64.
+  function dataUrlBytes(dataUrl) {
+    var s = String(dataUrl || ''), i = s.indexOf(',');
+    if (i < 0) return s.length;
+    var b64 = s.length - i - 1, pad = s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0;
+    return Math.max(0, Math.floor(b64 * 3 / 4) - pad);
+  }
 
   // OCR local gratuito quando o aparelho oferece (Shape Detection API).
   async function ocrLocal(dataUrl) {
@@ -38,45 +51,71 @@
       return valid(plate) ? mask(plate) : null;
     } catch (_) { return null; }
   }
-  root.KacPlateCamera = { ocrLocal: ocrLocal, mask: mask };
 
-  function downscale(dataUrl) {
+  // Redimensiona p/ no máx. maxDim e baixa a qualidade até caber em maxBytes.
+  function compressPhoto(dataUrl, opts) {
+    opts = opts || {};
+    var maxDim = opts.maxDim || 1280, maxBytes = opts.maxBytes || MAX_PHOTO_BYTES;
     return new Promise(function (resolve) {
       var img = new root.Image();
       img.onload = function () {
         try {
-          var max = 1280, scale = Math.min(1, max / Math.max(img.width, img.height));
-          var c = root.document.createElement('canvas');
-          c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
-          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-          resolve(c.toDataURL('image/jpeg', 0.72));
+          var dim = maxDim, quality = 0.72, out = dataUrl;
+          for (var attempt = 0; attempt < 8; attempt++) {
+            var scale = Math.min(1, dim / Math.max(img.width, img.height));
+            var c = root.document.createElement('canvas');
+            c.width = Math.max(1, Math.round(img.width * scale)); c.height = Math.max(1, Math.round(img.height * scale));
+            c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+            out = c.toDataURL('image/jpeg', quality);
+            if (dataUrlBytes(out) <= maxBytes) break;
+            if (quality > 0.42) quality -= 0.1; else dim = Math.round(dim * 0.75);
+          }
+          resolve(out);
         } catch (_) { resolve(dataUrl); }
       };
       img.onerror = function () { resolve(dataUrl); };
       img.src = dataUrl;
     });
   }
+  function downscale(dataUrl) { return compressPhoto(dataUrl); }
 
-  async function capture(input, thumb, note) {
+  function pickFile(source) {
+    return new Promise(function (resolve) {
+      var f = root.document.createElement('input');
+      f.type = 'file'; f.accept = 'image/*';
+      if (source === 'camera') f.setAttribute('capture', 'environment');
+      f.onchange = function () {
+        var file = f.files && f.files[0]; if (!file) return resolve(null);
+        var r = new root.FileReader(); r.onload = function () { resolve(r.result); }; r.onerror = function () { resolve(null); }; r.readAsDataURL(file);
+      };
+      f.click();
+    });
+  }
+
+  /* Captura genérica: câmera nativa (app) ou seletor de arquivo (web/app).
+     Devolve data URL JPEG já comprimida (≤350 KB) ou null se cancelou. */
+  async function capturePhoto(opts) {
+    opts = opts || {};
+    var source = opts.source === 'upload' ? 'upload' : 'camera';
     var dataUrl = null, cam = root.KacNative && root.KacNative.plugin('Camera');
-    if (cam && cam.getPhoto) {
+    if (source === 'camera' && cam && cam.getPhoto) {
       try {
         var photo = await cam.getPhoto({ quality: 72, width: 1280, allowEditing: false, resultType: 'dataUrl', source: 'CAMERA' });
         dataUrl = photo && photo.dataUrl;
-      } catch (_) { return; } // cancelou
+      } catch (_) { return null; } // cancelou
     } else {
-      dataUrl = await new Promise(function (resolve) {
-        var f = root.document.createElement('input');
-        f.type = 'file'; f.accept = 'image/*'; f.setAttribute('capture', 'environment');
-        f.onchange = function () {
-          var file = f.files && f.files[0]; if (!file) return resolve(null);
-          var r = new root.FileReader(); r.onload = function () { resolve(r.result); }; r.onerror = function () { resolve(null); }; r.readAsDataURL(file);
-        };
-        f.click();
-      });
+      dataUrl = await pickFile(source);
     }
+    if (!dataUrl) return null;
+    return compressPhoto(dataUrl, opts);
+  }
+
+  root.KacPlateCamera = { ocrLocal: ocrLocal, mask: mask, capturePhoto: capturePhoto,
+    compressPhoto: compressPhoto, downscale: downscale, dataUrlBytes: dataUrlBytes, MAX_PHOTO_BYTES: MAX_PHOTO_BYTES };
+
+  async function capture(input, thumb, note) {
+    var dataUrl = await capturePhoto({ source: 'camera' });
     if (!dataUrl) return;
-    dataUrl = await downscale(dataUrl);
     root.KacPlatePhoto.set(dataUrl);
     if (thumb) { thumb.src = dataUrl; thumb.hidden = false; }
     var plate = await ocrLocal(dataUrl);
@@ -115,4 +154,5 @@
     root.document.addEventListener('click', function () { setTimeout(function () { attach(root.document); }, 50); }, true);
   }
   root.KacPlateCamera.attach = attach;
+  if (typeof module !== 'undefined') module.exports = root.KacPlateCamera;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -3,7 +3,8 @@
   'use strict';
   var TZ = 'America/Sao_Paulo';
   var ACTIONS = { created: 'Criado', rescheduled: 'Reagendado', status_changed: 'Status alterado', deleted: 'Excluído' };
-  var STATUS = ['Aguardando', 'Entrada', 'Saída'];
+  // Rótulos unificados com VisitStatus (0..5); histórico mostra o horário de cada mudança.
+  var STATUS = (window.VisitStatus && window.VisitStatus.LABEL) || ['Agendado', 'Aguardando', 'Concluído/Saiu', 'Em atendimento', 'Cancelado', 'Faltou'];
   function modulo() { return /residencial/.test(location.pathname) ? 'residencial' : 'empresarial'; }
   function el(tag, props, text) { var e = document.createElement(tag); Object.keys(props || {}).forEach(function (k) { if (k === 'attrs') Object.keys(props.attrs).forEach(function (a) { e.setAttribute(a, props.attrs[a]); }); else e[k] = props[k]; }); if (text != null) e.textContent = text; return e; }
   function br(iso) { return iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '—'; }
@@ -65,7 +66,7 @@
     var box = el('div', { className: 'visit-history' });
     var status = el('p', { attrs: { role: 'status', 'aria-live': 'polite' } }, 'Carregando histórico…');
     box.append(status);
-    open('Histórico — ' + (v ? v.nome : 'visita'), box, trigger);
+    open('Histórico — ' + (v ? v.nome + (v.atendimento_tipo === 'online' ? ' (online)' : ' (presencial)') : 'visita'), box, trigger);
     try {
       var r = await window.VisitorRepository.history(id);
       var rows = Array.isArray(r) ? r : ((r && r.data) || []); // ApiService devolve o array já desembrulhado
@@ -77,7 +78,9 @@
         var d = '';
         if (h.action === 'rescheduled') d = br(h.old_data) + ' ' + (h.old_hora || '') + ' → ' + br(h.new_data) + ' ' + (h.new_hora || '');
         else if (h.action === 'created') d = 'Agendado para ' + br(h.new_data) + ' ' + (h.new_hora || '');
-        else if (h.action === 'status_changed') d = (STATUS[h.old_status] || h.old_status) + ' → ' + (STATUS[h.new_status] || h.new_status);
+        else if (h.action === 'status_changed') d = (STATUS[h.old_status] != null ? STATUS[h.old_status] : h.old_status) + ' → ' + (STATUS[h.new_status] != null ? STATUS[h.new_status] : h.new_status) + ' às ' + stamp(h.created_at);
+        var actor = h.actor || h.created_by || h.user_email || h.actor_email;
+        if (actor) d = (d ? d + ' · ' : '') + 'por ' + actor;
         if (d) li.append(el('div', { className: 'visit-history-detail' }, d));
         ol.append(li);
       });

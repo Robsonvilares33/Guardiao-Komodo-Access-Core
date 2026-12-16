@@ -24,7 +24,7 @@ test('cabeçalho: /organizacao devolve só o nome da PRÓPRIA org; sem sessão 4
   assert.deepEqual((await call('B','organizacao')).body.data,{name:'TESTE AUDITORIA Empresa B'});assert.equal((await call(null,'organizacao')).status,401);assert.equal((await call('N','organizacao')).status,403);assert.equal((await call('A','organizacao','POST')).status,405);});
 // VisitStatus no front
 const VS=require('../src/ui/VisitStatus.js');
-test('5 VisitStatus: rótulos e próxima ação; Saiu é final',()=>{assert.equal(VS.next(0),1);assert.equal(VS.next(1),2);assert.equal(VS.next(2),null);assert.deepEqual(VS.LABEL,['Agendado','Na portaria','Saiu']);assert.equal(VS.UNDO_MS,10000);});
+test('5 VisitStatus: rótulos 0..5 e próxima ação; Concluído/Cancelado/Faltou são finais',()=>{assert.equal(VS.next(0),1);assert.equal(VS.next({status:0,atendimento_tipo:'online'}),3);assert.equal(VS.next(1),3);assert.equal(VS.next(3),2);assert.equal(VS.next(2),null);assert.equal(VS.next(4),null);assert.equal(VS.next(5),null);assert.deepEqual(VS.LABEL,['Agendado','Aguardando','Concluído/Saiu','Em atendimento','Cancelado','Faltou']);assert.equal(VS.UNDO_MS,10000);});
 // DOM falso mínimo para VisitStatus (cartão + aviso)
 function loadVS(){const vm=require('node:vm');const timers=[];const byId={};
   function mk(tag){const e={tagName:tag,children:[],attrs:{},listeners:{},hidden:false,disabled:false,className:'',dataset:{},_t:'',
@@ -41,14 +41,14 @@ const flush=()=>new Promise(r=>setImmediate(r));
 test('5 otimista: cartão e aviso mudam ANTES da API responder; botão fica desabilitado enquanto pendente; 2º toque ignorado',async()=>{const {V,card,btn,timers,toast}=loadVS();let release;const calls=[];
   const repo={updateStatus:(id,s,o)=>{calls.push(JSON.stringify([id,s,o]));return new Promise(r=>{release=r;});}};const reg={id:'v1',nome:'Fulano',status:0};
   const p=V.advance(reg,repo,async()=>{},btn);
-  assert.equal(reg.status,1,'estado local já mudou');const box=card.querySelector('.status-box');assert.equal(box.children[0].textContent,'Na portaria');assert.equal(box.children[1].textContent,'Saiu');assert.equal(box.children[1].disabled,true,'pendente = desabilitado');
-  assert.match(toast().children[0].textContent,/Fulano: Na portaria/);assert.equal(toast().children[1].textContent,'Desfazer');assert.equal(timers.at(-1).ms,10000);
+  assert.equal(reg.status,1,'estado local já mudou');const box=card.querySelector('.status-box');assert.equal(box.children[0].textContent,'Aguardando');assert.equal(box.children[1].textContent,'Iniciar atendimento');assert.equal(box.children[1].disabled,true,'pendente = desabilitado');
+  assert.match(toast().children[0].textContent,/Fulano: Aguardando/);assert.equal(toast().children[1].textContent,'Desfazer');assert.equal(timers.at(-1).ms,10000);
   assert.equal(await V.advance(reg,repo,async()=>{},btn),null,'toque duplo ignorado');assert.equal(calls.length,1);
   release();assert.equal(await p,1);assert.equal(card.querySelector('.status-box').children[1].disabled,false);assert.equal(calls[0],JSON.stringify(['v1',1,{from:0}]));});
 test('5 erro/409: volta o estado no cartão e mostra erro',async()=>{const {V,card,btn,toast}=loadVS();const reg={id:'v2',nome:'B',status:1};
   const repo={updateStatus:async()=>{const e=new Error('x');e.status=409;throw e;}};assert.equal(await V.advance(reg,repo,async()=>{},btn),null);
-  assert.equal(reg.status,1);assert.equal(card.querySelector('.status-box').children[0].textContent,'Na portaria');assert.match(toast().children[0].textContent,/outro aparelho/);
-  const repo2={updateStatus:async()=>{throw new Error('rede');}};assert.equal(await V.advance(reg,repo2,async()=>{},btn),null);assert.match(toast().children[0].textContent,/Não foi possível salvar "Saiu": rede/);});
+  assert.equal(reg.status,1);assert.equal(card.querySelector('.status-box').children[0].textContent,'Aguardando');assert.match(toast().children[0].textContent,/outro aparelho/);
+  const repo2={updateStatus:async()=>{throw new Error('rede');}};assert.equal(await V.advance(reg,repo2,async()=>{},btn),null);assert.match(toast().children[0].textContent,/Não foi possível salvar "Em atendimento": rede/);});
 test('5 desfazer: auditado com undo:true e volta o cartão; Saiu é final',async()=>{const {V,card,btn,toast}=loadVS();const calls=[];const repo={updateStatus:async(id,s,o)=>{calls.push(JSON.stringify([id,s,o]));}};const reg={id:'v3',nome:'C',status:0};
   await V.advance(reg,repo,async()=>{},btn);const undoBtn=toast().children[1];await undoBtn.fire('click');assert.equal(calls[1],JSON.stringify(['v3',0,{from:1,undo:true}]));assert.equal(reg.status,0);assert.equal(card.querySelector('.status-box').children[0].textContent,'Agendado');
   assert.equal(await V.advance({id:'v4',status:2},repo,async()=>{},btn),null);});

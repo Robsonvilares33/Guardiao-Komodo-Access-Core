@@ -1,4 +1,4 @@
-/*! Guardião Komodo — bundle residencial (gerado por scripts/build-bundles.mjs, não editar) src-sha256=f911f680815c864c35d13c5426a99e4e61673329923fcbf8efb63eb58433547f */
+/*! Guardião Komodo — bundle residencial (gerado por scripts/build-bundles.mjs, não editar) src-sha256=274ecb66b69548a2b0ec2b9b92f5ae5b26c5df63db8d77b264a62e28722655ea */
 /* src/core/KomodoDate.js */
 /**
  * KomodoDate — data "de hoje" sempre no fuso America/Sao_Paulo,
@@ -261,7 +261,9 @@
                 
                 dto.historico = dto.observacao || ("Registro adicionado em " + new Date().toLocaleDateString('pt-BR'));
                 dto.alerta = 0;
-                dto.status = 0;
+                // Atendimento online/presencial + status inicial (morador: presencial/agendado).
+                dto.atendimento_tipo = dto.atendimento_tipo === 'online' ? 'online' : 'presencial';
+                dto.status = [0, 1, 3].includes(parseInt(dto.status_inicial, 10)) ? parseInt(dto.status_inicial, 10) : 0;
                 
                 // Ajusta o DTO final para o padrão da tabela
                 var recordToSave = {
@@ -277,7 +279,8 @@
                     placaAcompanhante: dto.placaAcompanhante,
                     historico: dto.historico,
                     alerta: 0,
-                    status: 0
+                    atendimento_tipo: dto.atendimento_tipo,
+                    status: dto.status
                 };
     
                 // Visitante salvo (só no cadastro de visitante; morador não entra). Documento nunca vai para o cadastro salvo.
@@ -549,9 +552,10 @@
             var statusBox = document.createElement('div');
             statusBox.className = 'status-box';
             statusBox.appendChild(window.VisitStatus.badge(item.status));
-            var nextBtn = window.VisitStatus.actionButton(item);
-            if (nextBtn) statusBox.appendChild(nextBtn);
+            window.VisitStatus.actionButtons(item).forEach(function (b) { statusBox.appendChild(b); });
             card.appendChild(statusBox);
+            // Badge Online/Presencial + horário da última mudança: fora da .status-box.
+            card.appendChild(window.VisitStatus.cardMeta(item));
 
             var header = document.createElement('div');
             header.className = 'card-header-inline';
@@ -792,7 +796,7 @@
             nome: source.nome, unidade: source.unidade, tipo: source.tipo, placa: source.placa,
             acompanhantes: source.acompanhantes || '0', placaAcompanhante: source.placaAcompanhante || '',
             historico: saved && saved.observacao ? saved.observacao : 'Agendamento rápido criado em ' + new Date().toLocaleDateString('pt-BR'),
-            alerta: source.alerta ? 1 : 0, status: 0
+            alerta: source.alerta ? 1 : 0, atendimento_tipo: 'presencial', status: 0
         };
         if (saved) recordToSave.visitante = { placa: saved.placa || '', cor: saved.cor || '', marca: saved.marca || '', tipo: saved.tipo || '' };
         try {
@@ -1451,7 +1455,7 @@ window.apiService = new ApiService();
 /* src/services/OfflineGate.js */
 /**
  * OfflineGate (achado 4) — portaria sem internet.
- * - Guarda a agenda do DIA (só campos mínimos: id, hora, nome, unidade, tipo, placa, status, data) CIFRADA com AES-GCM 256.
+ * - Guarda a agenda do DIA (só campos mínimos: id, hora, nome, unidade, tipo, placa, status (0..5), atendimento_tipo, data) CIFRADA com AES-GCM 256.
  * - Fila cifrada de check-in/check-out feitos sem rede; ao voltar a conexão, envia em ordem com "from" (o servidor recusa
  *   com 409 o que mudou em outro aparelho — nada é sobrescrito às cegas).
  * - A chave é gerada no aparelho, NÃO exportável (CryptoKey no IndexedDB). Tudo expira em 24 h e é apagado no logout.
@@ -1459,7 +1463,7 @@ window.apiService = new ApiService();
  */
 (function (root) {
   'use strict';
-  var TTL = 24 * 60 * 60 * 1000, FIELDS = ['id', 'hora', 'nome', 'unidade', 'tipo', 'placa', 'status', 'data', 'dia', 'modulo'];
+  var TTL = 24 * 60 * 60 * 1000, FIELDS = ['id', 'hora', 'nome', 'unidade', 'tipo', 'placa', 'status', 'atendimento_tipo', 'data', 'dia', 'modulo'];
   function idbStore() {
     var dbp = null;
     function open() { if (dbp) return dbp; dbp = new Promise(function (ok, ko) { var r = root.indexedDB.open('kac-offline', 1); r.onupgradeneeded = function () { r.result.createObjectStore('kv'); }; r.onsuccess = function () { ok(r.result); }; r.onerror = function () { ko(r.error); }; }); return dbp; }
@@ -1491,7 +1495,7 @@ window.apiService = new ApiService();
     };
     return api;
   }
-  root.KomodoOffline = { create: create, isNetworkError: function (e) { return !!(e && (e.network === true || (!e.status && /conectar/i.test(String(e.message || ''))))); } };
+  root.KomodoOffline = { create: create, FIELDS: FIELDS, isNetworkError: function (e) { return !!(e && (e.network === true || (!e.status && /conectar/i.test(String(e.message || ''))))); } };
   if (root.indexedDB && root.crypto && root.crypto.subtle) { try { root.komodoOffline = create(); } catch (_) {} }
   // Aviso discreto (aria-live) quando algo fica na fila ou é sincronizado.
   if (root.addEventListener && root.document) {
@@ -1511,7 +1515,8 @@ window.apiService = new ApiService();
  *   no OfflineGate) antes de ir ao armazenamento — inclusive no SQLite.
  * - Cache: visitas do dia e visitantes salvos (TTL 7 dias; agenda do dia do
  *   OfflineGate continua existindo com TTL 24 h e campos mínimos).
- * - Fila: criar/editar/status/excluir offline, em ordem. Ao sincronizar, o
+ * - Fila: criar/editar/status/excluir offline + occurrence-create/occurrence-update
+ *   (relatórios de ocorrência, foto ≤350 KB dentro da fila cifrada), em ordem. Ao sincronizar, o
  *   SERVIDOR VENCE conflito (409): a operação local é descartada e registrada na
  *   auditoria local (auditLog), nunca sobrescreve o servidor às cegas.
  * - Erro de rede/5xx/401: para e mantém o resto da fila. Outro 4xx: descarta + audita.
@@ -1583,6 +1588,9 @@ window.apiService = new ApiService();
         return JSON.parse(dec.decode(pt));
       } catch (_) { return null; }
     }
+    function photoBytes(dataUrl) { var str = String(dataUrl || ''), i = str.indexOf(','); return i < 0 ? str.length : Math.max(0, Math.floor((str.length - i - 1) * 3 / 4)); }
+    // Auditoria local nunca duplica a foto (350 KB) da operação.
+    function auditOp(op) { if (!op || !op.payload || !op.payload.foto) return op; var payload = Object.assign({}, op.payload); delete payload.foto; payload.temFoto = true; return Object.assign({}, op, { payload: payload }); }
     function emit() { api.pendingCount().then(function (n) { try { root.dispatchEvent(new root.CustomEvent('kac:sync-changed', { detail: { pending: n } })); } catch (_) {} }).catch(function () {}); }
     var seq = 0;
     var api = {
@@ -1596,6 +1604,9 @@ window.apiService = new ApiService();
       queue: async function () { return (await open(await st().get('queue'))) || []; },
       pendingCount: async function () { return (await api.queue()).length; },
       enqueue: async function (op) {
+        if (op && (op.type === 'occurrence-create' || op.type === 'occurrence-update') && op.payload && op.payload.foto && photoBytes(op.payload.foto) > 350 * 1024) {
+          var err = new Error('Foto do relatório passa de 350 KB; não entrou na fila offline.'); err.status = 413; throw err;
+        }
         var q = await api.queue();
         var full = Object.assign({}, op, { opId: op.opId || ('op_' + now() + '_' + (++seq)), at: op.at || now(), attempts: 0 });
         q.push(full); await st().set('queue', await seal(q, TTL_QUEUE)); emit(); return full;
@@ -1613,8 +1624,8 @@ window.apiService = new ApiService();
           var op = q[i]; op.attempts = (op.attempts || 0) + 1;
           try { var r = await send(op); sent++; results.push({ opId: op.opId, type: op.type, result: r }); }
           catch (e) {
-            if (e && e.status === 409) { conflicts++; await api.audit({ kind: 'conflict-server-wins', op: op, server: (e && (e.data || e.serverRow)) || null, message: e.message }); }
-            else if (e && e.status && e.status !== 401 && e.status < 500) { failed++; await api.audit({ kind: 'rejected', op: op, status: e.status, message: e.message }); }
+            if (e && e.status === 409) { conflicts++; await api.audit({ kind: 'conflict-server-wins', op: auditOp(op), server: (e && (e.data || e.serverRow)) || null, message: e.message }); }
+            else if (e && e.status && e.status !== 401 && e.status < 500) { failed++; await api.audit({ kind: 'rejected', op: auditOp(op), status: e.status, message: e.message }); }
             else { rest = q.slice(i); break; } // sem rede / 5xx / 401: mantém esta e as seguintes
           }
         }
@@ -1637,6 +1648,8 @@ window.apiService = new ApiService();
  * Sem rede: cache de visitas/visitantes salvos + fila cifrada de criar/editar
  * (OfflineSync, SQLite no aparelho quando presente); servidor vence conflito
  * (409) com auditoria local. Foto da placa anexa se o servidor aceitar.
+ * Atendimento online/presencial + status 0..5 e relatórios de ocorrência
+ * (/ocorrencias) com fila offline occurrence-create/occurrence-update.
  */
 class VisitorRepository {
   static _remote() { return Boolean(window.authService?.isRemoteMode()); }
@@ -1647,6 +1660,26 @@ class VisitorRepository {
     const raw = String(dto.placa).split(' ')[0].trim();
     if (raw && raw !== 'Sem' && !VM.isValidMercosulOrOld(raw)) throw new Error('Formato de placa inválido. Use ABC-1234 ou ABC1D23.');
   }
+  static _normalizeVisit(dto) {
+    const out = { ...dto };
+    out.atendimento_tipo = out.atendimento_tipo === 'online' ? 'online' : 'presencial';
+    const st = Number(out.status);
+    out.status = Number.isInteger(st) && st >= 0 && st <= 5 ? st : 0;
+    return out;
+  }
+  static _photoBytes(dataUrl) {
+    const s = String(dataUrl || ''), i = s.indexOf(',');
+    if (i < 0) return s.length;
+    return Math.max(0, Math.floor((s.length - i - 1) * 3 / 4) - (s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0));
+  }
+  static _checkOccurrencePhoto(payload) {
+    if (payload && payload.foto && this._photoBytes(payload.foto) > 350 * 1024) {
+      const e = new Error('A foto passa de 350 KB mesmo comprimida. Tire outra foto mais de perto ou sem foto.');
+      e.status = 413; throw e;
+    }
+  }
+  static _isMigrationPending(e) { return !!(e && e.status === 503 && e.code === 'migration_pending'); }
+
   // POST com foto opcional: se o servidor recusar a foto, reenvia sem e guarda local.
   static async _postVisit(payload) {
     const field = (window.KacNative && window.KacNative.config.photoField) || 'fotoPlaca';
@@ -1683,6 +1716,7 @@ class VisitorRepository {
 
   static async save(visitorDTO) {
     let result;
+    visitorDTO = this._normalizeVisit(visitorDTO || {});
     this._validatePlate(visitorDTO);
     if (!visitorDTO.data) { const d = this._dateFor(visitorDTO.dia); if (d) visitorDTO = { ...visitorDTO, data: d }; }
     if (this._remote()) {
@@ -1759,6 +1793,8 @@ class VisitorRepository {
       if (op.type === 'delete') return window.apiService.delete('/visitantes/' + encodeURIComponent(op.id));
       if (op.type === 'reschedule') return window.apiService.put('/visitantes/' + encodeURIComponent(op.id) + '/reagendar', op.payload);
       if (op.type === 'status') return window.apiService.put('/visitantes/' + encodeURIComponent(op.id) + '/status', op.payload);
+      if (op.type === 'occurrence-create') return window.apiService.post('/ocorrencias', op.payload);
+      if (op.type === 'occurrence-update') return window.apiService.post('/ocorrencias/' + encodeURIComponent(op.id) + '/atualizacoes', op.payload);
       const e = new Error('Operação desconhecida: ' + op.type); e.status = 400; throw e;
     });
     if (r.sent || r.conflicts || r.failed) { try { window.dispatchEvent(new CustomEvent('kac:offline-synced', { detail: r })); } catch (_) {} }
@@ -1786,7 +1822,7 @@ class VisitorRepository {
       }
     }
     const status = Number(newStatus);
-    if (!Number.isInteger(status) || status < 0 || status > 2) throw new Error('Status inválido.');
+    if (!Number.isInteger(status) || status < 0 || status > 5) throw new Error('Status inválido.');
     if (opts.from !== undefined) { await window.dbService.init(); const cur = (await window.dbService.query('SELECT status FROM komodo_acessos WHERE id = ?', [id]))[0]; if (cur && Number(cur.status || 0) !== Number(opts.from)) { const e = new Error('Status alterado em outro aparelho.'); e.status = 409; throw e; } }
     await window.dbService.update('komodo_acessos', { id, status });
     return { id, status };
@@ -1830,12 +1866,52 @@ class VisitorRepository {
       .sort((a, b) => (a.data + (a.hora || '')).localeCompare(b.data + (b.hora || '')));
   }
 
+  /* Relatórios de ocorrência. Sem rede: occurrence-create/occurrence-update
+     entram na fila cifrada (foto ≤350 KB) e sobem sozinhos. Erro 503
+     migration_pending NÃO entra na fila nem finge que salvou: sobe p/ a tela
+     avisar que a migração 017 ainda não foi aplicada no servidor. */
+  static async listOccurrences(params = {}) {
+    const qs = ['search', 'de', 'ate', 'status', 'modulo']
+      .filter(k => params[k] !== undefined && params[k] !== null && String(params[k]).trim() !== '')
+      .map(k => k + '=' + encodeURIComponent(String(params[k]).trim())).join('&');
+    return window.apiService.get('/ocorrencias' + (qs ? '?' + qs : ''));
+  }
+  static async getOccurrence(id) {
+    return window.apiService.get('/ocorrencias/' + encodeURIComponent(id));
+  }
+  static async createOccurrence(payload) {
+    this._checkOccurrencePhoto(payload);
+    try { return await window.apiService.post('/ocorrencias', payload); }
+    catch (e) {
+      const sync = this._sync();
+      if (!sync || !this._isNet(e) || this._isMigrationPending(e)) throw e;
+      await sync.enqueue({ type: 'occurrence-create', modulo: payload && payload.modulo, payload });
+      try { window.dispatchEvent(new CustomEvent('kac:offline-queued')); } catch (_) {}
+      return { ...payload, queued: true, offline: true };
+    }
+  }
+  static async addOccurrenceUpdate(id, payload) {
+    this._checkOccurrencePhoto(payload);
+    try { return await window.apiService.post('/ocorrencias/' + encodeURIComponent(id) + '/atualizacoes', payload); }
+    catch (e) {
+      const sync = this._sync();
+      if (!sync || !this._isNet(e) || this._isMigrationPending(e)) throw e;
+      await sync.enqueue({ type: 'occurrence-update', id: String(id), payload });
+      try { window.dispatchEvent(new CustomEvent('kac:offline-queued')); } catch (_) {}
+      return { ...payload, report_id: String(id), queued: true, offline: true };
+    }
+  }
+  static async deleteOccurrence(id) {
+    return window.apiService.delete('/ocorrencias/' + encodeURIComponent(id));
+  }
+
   static async getIncidentReports(modulo = 'residencial') {
     const allData = await this.getAllByModule(modulo);
     return allData.filter(item => item.alerta === true || item.alerta === 1 || item.alerta === 'true' || item.alerta === '1');
   }
 }
-window.VisitorRepository = VisitorRepository;
+if (typeof window !== 'undefined') window.VisitorRepository = VisitorRepository;
+if (typeof module !== 'undefined') module.exports = VisitorRepository;
 
 // Achado 4: ao voltar a conexão (e ao abrir o app), envia a fila offline em ordem; conflitos (409) viram aviso, nada é sobrescrito.
 if (typeof window !== 'undefined' && window.addEventListener) {
@@ -2059,7 +2135,7 @@ if (typeof window !== 'undefined' && window.addEventListener) {
   function plusDays(iso, n) { var d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
   function br(iso) { var p = String(iso || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] : iso; }
   var STATE = { active: 'Ativo', revoked: 'Revogado', expired: 'Expirado', used_up: 'Usado' };
-  var VISIT = { 0: 'Agendado', 1: 'Na portaria', 2: 'Saiu' };
+  var VISIT = { 0: 'Agendado', 1: 'Aguardando', 2: 'Concluído/Saiu', 3: 'Em atendimento', 4: 'Cancelado', 5: 'Faltou' }; // rótulos unificados (VisitStatus)
   function linkFor(token) { return root.location.origin + '/convite.html#t=' + token; }
   function copy(text) {
     if (root.navigator.clipboard && root.navigator.clipboard.writeText) return root.navigator.clipboard.writeText(text);
@@ -2318,10 +2394,14 @@ if (typeof window !== 'undefined' && window.addEventListener) {
 /* src/ui/FormManager.js */
 /**
  * FormManager.js
- * 
+ *
  * Camada responsável por abstrair manipulação de formulários da interface HTML.
  * O FormManager usa atributos "data-field" para serializar e preencher formulários.
  * Assina e despacha eventos no EventBus, desacoplando completamente da I.A e Regras de Negócio.
+ *
+ * Padrões: campo com data-default="valor" volta a esse valor no clear()
+ * (ex.: atendimento_tipo=presencial, status_inicial=0) em vez de ficar vazio,
+ * e dispara input/change p/ a UI espelhada (seletor segmentado) se ajustar.
  */
 
 class FormManager {
@@ -2329,77 +2409,64 @@ class FormManager {
         this._bindEvents();
     }
 
-    /**
-     * Assina os eventos globais
-     */
     _bindEvents() {
-        if (window.eventBus && window.SystemEvents) {
+        if (typeof window !== 'undefined' && window.eventBus && window.SystemEvents) {
             window.eventBus.on(window.SystemEvents.AI_FILL_FORM, (data) => {
-                // Preenchemos o formulário genérico de visitante
-                // Futuramente pode haver um payload.formId, por hora fixamos 'form-visitante'
                 this.fill('form-visitante', data);
             });
         }
     }
 
-    /**
-     * Serializa um form html para um DTO baseado nos atributos data-field
-     * @param {string} formId 
-     * @returns {Object} DTO com chave=valor
-     */
+    /** Serializa um form html para um DTO baseado nos atributos data-field */
     serialize(formId) {
         const form = document.getElementById(formId);
         if (!form) return {};
-
-        const fields = form.querySelectorAll('[data-field]');
         const dto = {};
-
-        fields.forEach(field => {
+        form.querySelectorAll('[data-field]').forEach(field => {
             const fieldName = field.getAttribute('data-field');
-            dto[fieldName] = field.value ? field.value.trim() : '';
+            if (field.type === 'radio' && !field.checked) return;
+            if (field.type === 'checkbox') { dto[fieldName] = field.checked; return; }
+            dto[fieldName] = field.value ? String(field.value).trim() : '';
         });
-
         return dto;
     }
 
-    /**
-     * Preenche um formulário html a partir de um DTO
-     * @param {string} formId 
-     * @param {Object} dto Chave=valor
-     */
+    /** Preenche um formulário html a partir de um DTO */
     fill(formId, dto) {
         const form = document.getElementById(formId);
         if (!form || !dto) return;
-
-        const fields = form.querySelectorAll('[data-field]');
-        fields.forEach(field => {
+        // status da visita (0/1/3) preenche o status inicial do formulário.
+        const data = { ...dto };
+        if (data.status_inicial === undefined && [0, 1, 3].includes(Number(data.status))) data.status_inicial = String(Number(data.status));
+        form.querySelectorAll('[data-field]').forEach(field => {
             const fieldName = field.getAttribute('data-field');
-            if (dto[fieldName] !== undefined && dto[fieldName] !== null) {
-                field.value = dto[fieldName];
-                
-                // Dispara o evento de input para triggers visuais (Mascara, Validação em Tempo Real)
+            if (data[fieldName] !== undefined && data[fieldName] !== null) {
+                if (field.type === 'radio') field.checked = String(field.value) === String(data[fieldName]);
+                else if (field.type === 'checkbox') field.checked = !!data[fieldName];
+                else field.value = data[fieldName];
                 field.dispatchEvent(new Event('input', { bubbles: true }));
+                field.dispatchEvent(new Event('change', { bubbles: true }));
             }
         });
     }
 
-    /**
-     * Limpa os campos de um formulário
-     * @param {string} formId 
-     */
+    /** Limpa os campos, restaurando o data-default de quem tem padrão. */
     clear(formId) {
         const form = document.getElementById(formId);
         if (!form) return;
-
-        const fields = form.querySelectorAll('[data-field]');
-        fields.forEach(field => {
-            field.value = '';
+        form.querySelectorAll('[data-field]').forEach(field => {
+            const padrao = field.getAttribute('data-default');
+            if (field.type === 'radio') field.checked = padrao !== null && String(field.value) === padrao;
+            else if (field.type === 'checkbox') field.checked = padrao === 'true';
+            else field.value = padrao === null ? '' : padrao;
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+            field.dispatchEvent(new Event('change', { bubbles: true }));
         });
     }
 }
 
-// Inicializa a instância Global do FormManager
-window.formManager = new FormManager();
+if (typeof window !== 'undefined') window.formManager = new FormManager();
+if (typeof module !== 'undefined') module.exports = FormManager;
 
 ;
 /* src/ui/PlateCamera.js */
@@ -2414,9 +2481,14 @@ window.formManager = new FormManager();
  *   Nenhuma foto é enviada a IA paga por este módulo.
  * - A foto fica pendente (KacPlatePhoto.take) e o VisitorRepository a anexa no
  *   salvar se o servidor aceitar; senão guarda local (OfflineSync) e audita.
+ *
+ * Genérico (relatórios de ocorrência reutilizam): KacPlateCamera.capturePhoto
+ * ({source:'camera'|'upload'}) e compressPhoto(dataUrl) — JPEG redimensionado
+ * e recomprimido até caber em MAX_PHOTO_BYTES (350 KB), sem tocar na placa.
  */
 (function (root) {
   'use strict';
+  var MAX_PHOTO_BYTES = 350 * 1024;
   var VM = function () { return root.ValidationManager; };
   function mask(v) { return VM() && VM().formatPlate ? VM().formatPlate(v) : String(v || '').toUpperCase(); }
   function valid(v) { return !v || (VM() && VM().isValidMercosulOrOld(v)); }
@@ -2428,6 +2500,14 @@ window.formManager = new FormManager();
     take: function () { var p = pending; pending = null; return p && p.dataUrl; },
     clear: function () { pending = null; }
   };
+
+  // Tamanho aproximado em bytes do conteúdo de uma data URL base64.
+  function dataUrlBytes(dataUrl) {
+    var s = String(dataUrl || ''), i = s.indexOf(',');
+    if (i < 0) return s.length;
+    var b64 = s.length - i - 1, pad = s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0;
+    return Math.max(0, Math.floor(b64 * 3 / 4) - pad);
+  }
 
   // OCR local gratuito quando o aparelho oferece (Shape Detection API).
   async function ocrLocal(dataUrl) {
@@ -2443,45 +2523,71 @@ window.formManager = new FormManager();
       return valid(plate) ? mask(plate) : null;
     } catch (_) { return null; }
   }
-  root.KacPlateCamera = { ocrLocal: ocrLocal, mask: mask };
 
-  function downscale(dataUrl) {
+  // Redimensiona p/ no máx. maxDim e baixa a qualidade até caber em maxBytes.
+  function compressPhoto(dataUrl, opts) {
+    opts = opts || {};
+    var maxDim = opts.maxDim || 1280, maxBytes = opts.maxBytes || MAX_PHOTO_BYTES;
     return new Promise(function (resolve) {
       var img = new root.Image();
       img.onload = function () {
         try {
-          var max = 1280, scale = Math.min(1, max / Math.max(img.width, img.height));
-          var c = root.document.createElement('canvas');
-          c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
-          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-          resolve(c.toDataURL('image/jpeg', 0.72));
+          var dim = maxDim, quality = 0.72, out = dataUrl;
+          for (var attempt = 0; attempt < 8; attempt++) {
+            var scale = Math.min(1, dim / Math.max(img.width, img.height));
+            var c = root.document.createElement('canvas');
+            c.width = Math.max(1, Math.round(img.width * scale)); c.height = Math.max(1, Math.round(img.height * scale));
+            c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+            out = c.toDataURL('image/jpeg', quality);
+            if (dataUrlBytes(out) <= maxBytes) break;
+            if (quality > 0.42) quality -= 0.1; else dim = Math.round(dim * 0.75);
+          }
+          resolve(out);
         } catch (_) { resolve(dataUrl); }
       };
       img.onerror = function () { resolve(dataUrl); };
       img.src = dataUrl;
     });
   }
+  function downscale(dataUrl) { return compressPhoto(dataUrl); }
 
-  async function capture(input, thumb, note) {
+  function pickFile(source) {
+    return new Promise(function (resolve) {
+      var f = root.document.createElement('input');
+      f.type = 'file'; f.accept = 'image/*';
+      if (source === 'camera') f.setAttribute('capture', 'environment');
+      f.onchange = function () {
+        var file = f.files && f.files[0]; if (!file) return resolve(null);
+        var r = new root.FileReader(); r.onload = function () { resolve(r.result); }; r.onerror = function () { resolve(null); }; r.readAsDataURL(file);
+      };
+      f.click();
+    });
+  }
+
+  /* Captura genérica: câmera nativa (app) ou seletor de arquivo (web/app).
+     Devolve data URL JPEG já comprimida (≤350 KB) ou null se cancelou. */
+  async function capturePhoto(opts) {
+    opts = opts || {};
+    var source = opts.source === 'upload' ? 'upload' : 'camera';
     var dataUrl = null, cam = root.KacNative && root.KacNative.plugin('Camera');
-    if (cam && cam.getPhoto) {
+    if (source === 'camera' && cam && cam.getPhoto) {
       try {
         var photo = await cam.getPhoto({ quality: 72, width: 1280, allowEditing: false, resultType: 'dataUrl', source: 'CAMERA' });
         dataUrl = photo && photo.dataUrl;
-      } catch (_) { return; } // cancelou
+      } catch (_) { return null; } // cancelou
     } else {
-      dataUrl = await new Promise(function (resolve) {
-        var f = root.document.createElement('input');
-        f.type = 'file'; f.accept = 'image/*'; f.setAttribute('capture', 'environment');
-        f.onchange = function () {
-          var file = f.files && f.files[0]; if (!file) return resolve(null);
-          var r = new root.FileReader(); r.onload = function () { resolve(r.result); }; r.onerror = function () { resolve(null); }; r.readAsDataURL(file);
-        };
-        f.click();
-      });
+      dataUrl = await pickFile(source);
     }
+    if (!dataUrl) return null;
+    return compressPhoto(dataUrl, opts);
+  }
+
+  root.KacPlateCamera = { ocrLocal: ocrLocal, mask: mask, capturePhoto: capturePhoto,
+    compressPhoto: compressPhoto, downscale: downscale, dataUrlBytes: dataUrlBytes, MAX_PHOTO_BYTES: MAX_PHOTO_BYTES };
+
+  async function capture(input, thumb, note) {
+    var dataUrl = await capturePhoto({ source: 'camera' });
     if (!dataUrl) return;
-    dataUrl = await downscale(dataUrl);
     root.KacPlatePhoto.set(dataUrl);
     if (thumb) { thumb.src = dataUrl; thumb.hidden = false; }
     var plate = await ocrLocal(dataUrl);
@@ -2520,6 +2626,7 @@ window.formManager = new FormManager();
     root.document.addEventListener('click', function () { setTimeout(function () { attach(root.document); }, 50); }, true);
   }
   root.KacPlateCamera.attach = attach;
+  if (typeof module !== 'undefined') module.exports = root.KacPlateCamera;
 })(typeof window !== 'undefined' ? window : globalThis);
 
 ;
@@ -2708,7 +2815,8 @@ window.renderController = new RenderController();
   'use strict';
   var TZ = 'America/Sao_Paulo';
   var ACTIONS = { created: 'Criado', rescheduled: 'Reagendado', status_changed: 'Status alterado', deleted: 'Excluído' };
-  var STATUS = ['Aguardando', 'Entrada', 'Saída'];
+  // Rótulos unificados com VisitStatus (0..5); histórico mostra o horário de cada mudança.
+  var STATUS = (window.VisitStatus && window.VisitStatus.LABEL) || ['Agendado', 'Aguardando', 'Concluído/Saiu', 'Em atendimento', 'Cancelado', 'Faltou'];
   function modulo() { return /residencial/.test(location.pathname) ? 'residencial' : 'empresarial'; }
   function el(tag, props, text) { var e = document.createElement(tag); Object.keys(props || {}).forEach(function (k) { if (k === 'attrs') Object.keys(props.attrs).forEach(function (a) { e.setAttribute(a, props.attrs[a]); }); else e[k] = props[k]; }); if (text != null) e.textContent = text; return e; }
   function br(iso) { return iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '—'; }
@@ -2770,7 +2878,7 @@ window.renderController = new RenderController();
     var box = el('div', { className: 'visit-history' });
     var status = el('p', { attrs: { role: 'status', 'aria-live': 'polite' } }, 'Carregando histórico…');
     box.append(status);
-    open('Histórico — ' + (v ? v.nome : 'visita'), box, trigger);
+    open('Histórico — ' + (v ? v.nome + (v.atendimento_tipo === 'online' ? ' (online)' : ' (presencial)') : 'visita'), box, trigger);
     try {
       var r = await window.VisitorRepository.history(id);
       var rows = Array.isArray(r) ? r : ((r && r.data) || []); // ApiService devolve o array já desembrulhado
@@ -2782,7 +2890,9 @@ window.renderController = new RenderController();
         var d = '';
         if (h.action === 'rescheduled') d = br(h.old_data) + ' ' + (h.old_hora || '') + ' → ' + br(h.new_data) + ' ' + (h.new_hora || '');
         else if (h.action === 'created') d = 'Agendado para ' + br(h.new_data) + ' ' + (h.new_hora || '');
-        else if (h.action === 'status_changed') d = (STATUS[h.old_status] || h.old_status) + ' → ' + (STATUS[h.new_status] || h.new_status);
+        else if (h.action === 'status_changed') d = (STATUS[h.old_status] != null ? STATUS[h.old_status] : h.old_status) + ' → ' + (STATUS[h.new_status] != null ? STATUS[h.new_status] : h.new_status) + ' às ' + stamp(h.created_at);
+        var actor = h.actor || h.created_by || h.user_email || h.actor_email;
+        if (actor) d = (d ? d + ' · ' : '') + 'por ' + actor;
         if (d) li.append(el('div', { className: 'visit-history-detail' }, d));
         ol.append(li);
       });
@@ -3045,7 +3155,9 @@ class DatabaseService {
         placaAcompanhante TEXT,
         historico TEXT,
         alerta INTEGER DEFAULT 0,
-        status INTEGER DEFAULT 0
+        status INTEGER DEFAULT 0,
+        atendimento_tipo TEXT NOT NULL DEFAULT 'presencial',
+        data TEXT
       );
       CREATE TABLE IF NOT EXISTS komodo_tbl_usuarios (
         id TEXT PRIMARY KEY,
@@ -3068,6 +3180,25 @@ class DatabaseService {
     `;
     if (this.sqlite) {
       await this.db.execute({ statements: v1 });
+      // Migração local segura (bancos antigos): adiciona só o que falta,
+      // sem apagar nada. atendimento_tipo/status 0..5 do atendimento
+      // online/presencial; data já era gravada pelo VisitorRepository.
+      await this._ensureColumn('komodo_acessos', 'atendimento_tipo', "TEXT NOT NULL DEFAULT 'presencial'");
+      await this._ensureColumn('komodo_acessos', 'data', 'TEXT');
+    }
+  }
+
+  async _ensureColumn(table, column, ddl) {
+    try {
+      const res = await this.db.query({ statement: `PRAGMA table_info(${table})`, values: [] });
+      const cols = (res && res.values) || [];
+      if (cols.some(c => c && c.name === column)) return false;
+      await this.db.execute({ statements: `ALTER TABLE ${table} ADD COLUMN ${column} ${ddl};` });
+      return true;
+    } catch (e) {
+      // Coluna já existente ou plugin sem PRAGMA: não derruba a abertura do app.
+      console.warn(`DatabaseService: migração ${table}.${column} ignorada:`, e && e.message);
+      return false;
     }
   }
 
@@ -3115,7 +3246,7 @@ class DatabaseService {
           } else {
               let arr = JSON.parse(localStorage.getItem(table) || '[]');
               const idx = arr.findIndex(item => String(item.id) === String(data.id));
-              if(idx >= 0) arr[idx] = data;
+              if(idx >= 0) arr[idx] = { ...arr[idx], ...data };
               localStorage.setItem(table, JSON.stringify(arr));
               return data;
           }
@@ -3182,7 +3313,8 @@ class DatabaseService {
   }
 }
 
-window.dbService = new DatabaseService();
+if (typeof window !== 'undefined') window.dbService = new DatabaseService();
+if (typeof module !== 'undefined') module.exports = DatabaseService;
 
 
 ;
@@ -3512,6 +3644,22 @@ window.KomodoParticles = (function () {
     return on;
   }
   document.addEventListener('visibilitychange', function () { document.body.classList.toggle('kac-fx-paused', document.hidden); });
+  // Spotlight dos cartões (identidade v2): brilho segue o dedo/mouse via --mx/--my.
+  // Só variáveis CSS (opacity no ::before); desligado com prefers-reduced-motion.
+  var spotQueued = false, spotEvent = null;
+  document.addEventListener('pointermove', function (e) {
+    if (reduced() || !e.target.closest) return;
+    var card = e.target.closest('.card'); if (!card) return;
+    spotEvent = { card: card, x: e.clientX, y: e.clientY };
+    if (spotQueued) return; spotQueued = true;
+    requestAnimationFrame(function () {
+      spotQueued = false; if (!spotEvent) return;
+      var r = spotEvent.card.getBoundingClientRect();
+      spotEvent.card.style.setProperty('--mx', (spotEvent.x - r.left) + 'px');
+      spotEvent.card.style.setProperty('--my', (spotEvent.y - r.top) + 'px');
+      spotEvent = null;
+    });
+  }, { passive: true });
   root.KomodoFx = {
     init: function (canvasId, opts) {
       var on = apply(canvasId, opts);
@@ -3582,24 +3730,79 @@ window.KomodoParticles = (function () {
 
 ;
 /* src/ui/VisitStatus.js */
-/* UX fase 2 (item 5): "Chegou / Saiu" em 1 toque, com estado claro e desfazer por 10 s (pausa com mouse/foco).
-   Estados (mesma coluna status 0/1/2 de sempre — sem mudança de banco): 0 Agendado → 1 Na portaria → 2 Saiu.
-   Cada mudança vai à API com o status anterior ("from"): se outro aparelho mudou antes, a API responde 409 e nada é sobrescrito.
-   Toda mudança (inclusive o desfazer) é auditada no servidor. DOM só via textContent. */
+/* Atendimento online/presencial + status da visita (16/12/2026).
+   Status (coluna status, 0..5): 0 Agendado · 1 Aguardando · 2 Concluído/Saiu ·
+   3 Em atendimento · 4 Cancelado · 5 Faltou. Valores 0/1/2 mantêm a semântica
+   antiga (nada quebra): presencial 0→1→3→2; online 0→3→2; Cancelar/Faltou de
+   qualquer estado não final. atendimento_tipo: 'online' | 'presencial'
+   (padrão presencial p/ registros antigos sem a coluna).
+   Cada mudança vai à API com o status anterior ("from"): se outro aparelho
+   mudou antes, a API responde 409 e nada é sobrescrito. Desfazer por 10 s
+   (pausa com mouse/foco). DOM só via textContent. */
 (function (root) {
   'use strict';
-  var LABEL = ['Agendado', 'Na portaria', 'Saiu'];
-  var ACTION = ['Chegou', 'Saiu', null];
+  var LABEL = ['Agendado', 'Aguardando', 'Concluído/Saiu', 'Em atendimento', 'Cancelado', 'Faltou'];
+  var ACTION = { 1: 'Chegou', 3: 'Iniciar atendimento', 2: 'Concluir', 4: 'Cancelar', 5: 'Faltou' };
+  var FINAL = { 2: true, 4: true, 5: true };
   var UNDO_MS = 10000;
-  function next(s) { s = Number(s) || 0; return s < 2 ? s + 1 : null; }
-  function badge(s) { var b = document.createElement('span'); s = Number(s) || 0; b.className = 'status-badge status-' + s; b.textContent = LABEL[s]; return b; }
-  function actionButton(item) {
-    var s = Number(item.status) || 0; if (next(s) === null) return null;
-    var b = document.createElement('button'); b.type = 'button'; b.className = 'btn-status-toggle btn-status-next status-next-' + s;
-    b.dataset.id = String(item.id == null ? '' : item.id); b.textContent = ACTION[s];
-    b.setAttribute('aria-label', ACTION[s] + ': ' + String(item.nome || 'visita'));
+
+  function statusOf(item) { var s = Number(item && typeof item === 'object' ? item.status : item); return Number.isInteger(s) && s >= 0 && s <= 5 ? s : 0; }
+  function atendimentoTipo(item) { return item && item.atendimento_tipo === 'online' ? 'online' : 'presencial'; }
+  function isFinal(s) { return !!FINAL[statusOf(s)]; }
+
+  // Transições oferecidas na lista: 1 avanço principal + Cancelar/Faltou acessíveis.
+  function transitions(item) {
+    var s = statusOf(item), online = atendimentoTipo(item) === 'online';
+    if (FINAL[s]) return [];
+    var primary = s === 0 ? (online ? 3 : 1) : s === 1 ? 3 : 2; // 3 → 2
+    return [
+      { to: primary, label: ACTION[primary], kind: 'primary' },
+      { to: 4, label: ACTION[4], kind: 'secondary' },
+      { to: 5, label: ACTION[5], kind: 'secondary' }
+    ];
+  }
+  function next(item) { var t = transitions(item); return t.length ? t[0].to : null; }
+  function canTransition(item, to) { return transitions(item).some(function (t) { return t.to === Number(to); }); }
+
+  function badge(s) {
+    var b = document.createElement('span'); s = statusOf(s);
+    b.className = 'status-badge status-' + s; b.textContent = LABEL[s]; return b;
+  }
+  // Badge Online/Presencial: fica FORA da .status-box (paint() só mexe na caixa).
+  function atendimentoBadge(item) {
+    var tipo = atendimentoTipo(item), b = document.createElement('span');
+    b.className = 'atendimento-badge atendimento-' + tipo;
+    b.textContent = tipo === 'online' ? 'Online' : 'Presencial';
     return b;
   }
+  function fmtStamp(ts) {
+    try { return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(ts)); }
+    catch (_) { return ''; }
+  }
+  // Linha sob o cartão: tipo de atendimento + horário da última mudança de status (quando a API manda).
+  function cardMeta(item) {
+    var meta = document.createElement('div'); meta.className = 'visit-meta';
+    meta.appendChild(atendimentoBadge(item));
+    var ts = item && (item.status_changed_at || item.last_status_change_at || item.status_at);
+    if (ts && fmtStamp(ts)) {
+      var t = document.createElement('span'); t.className = 'visit-status-time';
+      t.textContent = LABEL[statusOf(item)] + ' às ' + fmtStamp(ts);
+      meta.appendChild(t);
+    }
+    return meta;
+  }
+  function actionButtons(item) {
+    return transitions(item).map(function (t) {
+      var b = document.createElement('button'); b.type = 'button';
+      b.className = 'btn-status-toggle ' + (t.kind === 'primary' ? 'btn-status-next status-next-' + statusOf(item) : 'btn-status-secondary btn-status-to-' + t.to);
+      b.dataset.id = String(item.id == null ? '' : item.id); b.dataset.to = String(t.to);
+      b.textContent = t.label;
+      b.setAttribute('aria-label', t.label + ': ' + String(item.nome || 'visita'));
+      return b;
+    });
+  }
+  function actionButton(item) { var bs = actionButtons(item); return bs.length ? bs[0] : null; }
+
   // Aviso com "Desfazer": 10 s, pausa enquanto o mouse está em cima ou o foco está dentro (WCAG 2.2.1).
   var toastTimer = null, remaining = 0, startedAt = 0;
   function toast(text, onUndo, ms) {
@@ -3617,18 +3820,21 @@ window.KomodoParticles = (function () {
     t.hidden = false; if (toastTimer) clearTimeout(toastTimer); toastTimer = null; arm(ms || UNDO_MS);
     return { hide: hide, el: t };
   }
-  // Atualiza só o cartão na tela (sem esperar a API nem recarregar a agenda).
+  // Atualiza só a caixa de status do cartão (badge + botões); o badge Online/Presencial fica fora e não é tocado.
   function paint(card, reg, pending) {
     if (!card || !card.querySelector) return;
     var box = card.querySelector('.status-box'); if (!box) return;
     box.textContent = ''; box.appendChild(badge(reg.status));
-    var b = actionButton(reg); if (b) { if (pending) { b.disabled = true; b.setAttribute('aria-busy', 'true'); } box.appendChild(b); }
+    actionButtons(reg).forEach(function (b) { if (pending) { b.disabled = true; b.setAttribute('aria-busy', 'true'); } box.appendChild(b); });
   }
   var pendingIds = {};
-  // Avança 1 estado de forma OTIMISTA: tela e aviso na hora; API em seguida; erro/409 → volta o estado e avisa.
+  // Avança de forma OTIMISTA: tela e aviso na hora; API em seguida; erro/409 → volta o estado e avisa.
+  // Destino: btn.dataset.to (botão clicado) ou o avanço principal do estado atual.
   async function advance(reg, repo, reload, btn) {
     var key = String(reg.id); if (pendingIds[key]) return null;
-    var from = Number(reg.status) || 0, to = next(from); if (to === null) return null;
+    var from = statusOf(reg);
+    var to = btn && btn.dataset && btn.dataset.to !== undefined ? Number(btn.dataset.to) : next(reg);
+    if (to === null || !canTransition(reg, to)) return null;
     var card = btn && btn.closest ? btn.closest('.card') : null;
     pendingIds[key] = true; reg.status = to; paint(card, reg, true);
     toast(String(reg.nome || 'Visita') + ': ' + LABEL[to] + '.', function () { return undo(reg, repo, reload, card, from, to); });
@@ -3644,17 +3850,418 @@ window.KomodoParticles = (function () {
   }
   async function undo(reg, repo, reload, card, from, to) {
     var key = String(reg.id);
-    // se a gravação original ainda está em andamento, espera ela terminar
     for (var i = 0; i < 50 && pendingIds[key]; i++) await new Promise(function (r) { setTimeout(r, 100); });
-    if (Number(reg.status) !== to) return;
+    if (statusOf(reg) !== to) return;
     pendingIds[key] = true; reg.status = from; paint(card, reg, true);
     try { await repo.updateStatus(reg.id, from, { from: to, undo: true }); toast('Desfeito: ' + LABEL[from] + '.', null, 4000); }
     catch (e) { reg.status = to; toast('Não foi possível desfazer: ' + (e && e.message || 'erro')); }
     delete pendingIds[key]; paint(card, reg, false);
     try { await reload(); } catch (_) {}
   }
-  root.VisitStatus = { LABEL: LABEL, ACTION: ACTION, UNDO_MS: UNDO_MS, next: next, badge: badge, actionButton: actionButton, advance: advance, toast: toast, paint: paint, _pending: pendingIds };
+
+  /* Seletor Online/Presencial do formulário de nova visita: botões segmentados
+     [data-kac-choice="atendimento_tipo"][data-value] espelham o hidden
+     data-field="atendimento_tipo" (serialização do FormManager). Online não
+     tem "Aguardando" (status inicial 1): a opção é desabilitada e volta p/ 0. */
+  function choiceInput(btn) {
+    var scope = btn.closest('form') || btn.closest('.kac-atendimento') || document;
+    return scope.querySelector('[data-field="' + btn.getAttribute('data-kac-choice') + '"]');
+  }
+  function syncChoiceGroups(scope) {
+    (scope || document).querySelectorAll('[data-kac-choice]').forEach(function (btn) {
+      var input = choiceInput(btn); if (!input) return;
+      var on = String(input.value) === btn.getAttribute('data-value');
+      btn.classList.toggle('active', on); btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    var forms = scope && scope.tagName === 'FORM' ? [scope] : (scope || document).querySelectorAll('form');
+    forms.forEach(function (form) {
+      var tipo = form.querySelector('[data-field="atendimento_tipo"]');
+      var inicial = form.querySelector('[data-field="status_inicial"]');
+      if (!tipo || !inicial) return;
+      var opt = inicial.querySelector('option[value="1"]');
+      if (opt) opt.disabled = tipo.value === 'online';
+      if (tipo.value === 'online' && inicial.value === '1') inicial.value = '0';
+    });
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('click', function (e) {
+      var btn = e.target.closest && e.target.closest('[data-kac-choice]'); if (!btn) return;
+      var input = choiceInput(btn); if (!input) return;
+      input.value = btn.getAttribute('data-value');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      syncChoiceGroups(btn.closest('form') || document);
+    });
+    document.addEventListener('change', function (e) {
+      if (e.target && e.target.getAttribute && e.target.getAttribute('data-field') === 'atendimento_tipo') syncChoiceGroups(document);
+    });
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { syncChoiceGroups(document); });
+    else syncChoiceGroups(document);
+  }
+
+  root.VisitStatus = { LABEL: LABEL, ACTION: ACTION, UNDO_MS: UNDO_MS, statusOf: statusOf, atendimentoTipo: atendimentoTipo,
+    isFinal: isFinal, transitions: transitions, next: next, canTransition: canTransition, badge: badge,
+    atendimentoBadge: atendimentoBadge, cardMeta: cardMeta, actionButton: actionButton, actionButtons: actionButtons,
+    advance: advance, toast: toast, paint: paint, syncChoiceGroups: syncChoiceGroups, _pending: pendingIds };
   if (typeof module !== 'undefined') module.exports = root.VisitStatus;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+;
+/* src/ui/OccurrenceReports.js */
+/* Relatórios de ocorrência (16/12/2026) — dialog compartilhado empresarial/residencial.
+   Buscar por pessoa/texto/data, criar com foto (câmera/upload, compressão do
+   PlateCamera ≤350 KB), abrir o relatório, ver a linha do tempo e adicionar
+   atualização (texto/status/foto) meses depois. Viewer só lê (botões de criar/
+   atualizar/excluir somem quando o papel é detectável; o servidor decide).
+   Sem rede: occurrence-create/occurrence-update vão p/ a fila cifrada.
+   Erro 503 migration_pending: aviso claro, nada é dado como salvo.
+   DOM só via textContent; foto só entra como <img> se for data:image/. */
+(function (root) {
+  'use strict';
+  var STATUS = { aberto: 'Aberto', em_acompanhamento: 'Em acompanhamento', encerrado: 'Encerrado' };
+  var CATEGORIAS = ['Ocorrência', 'Comportamento', 'Veículo', 'Entrega', 'Manutenção', 'Segurança', 'Outro'];
+  var MIGRATION_MSG = 'Os relatórios de ocorrência ainda não estão ativos neste servidor (migração pendente). Nada foi salvo. Peça ao responsável para aplicar a migração 017 e tente de novo.';
+
+  function statusLabel(s) { return STATUS[s] || String(s || 'Aberto'); }
+  function isMigrationPending(e) { return !!(e && e.status === 503 && (e.code === 'migration_pending' || /migration/i.test(String(e.message || '')))); }
+  function role() { try { var s = root.authService && root.authService.getSession(); return s && s.role ? String(s.role) : null; } catch (_) { return null; } }
+  function canWrite(r) { return r !== 'viewer'; } // papel desconhecido: mostra; servidor é a autoridade
+  function canDelete(r) { return r === 'owner' || r === 'admin'; }
+  function photoBytes(dataUrl) {
+    if (root.KacPlateCamera && root.KacPlateCamera.dataUrlBytes) return root.KacPlateCamera.dataUrlBytes(dataUrl);
+    var s = String(dataUrl || ''), i = s.indexOf(','); return i < 0 ? s.length : Math.floor((s.length - i - 1) * 3 / 4);
+  }
+  function photoOk(dataUrl) { return !dataUrl || photoBytes(dataUrl) <= 350 * 1024; }
+  function buildQuery(params) {
+    params = params || {};
+    return ['search', 'de', 'ate', 'status', 'modulo']
+      .filter(function (k) { return params[k] !== undefined && params[k] !== null && String(params[k]).trim() !== ''; })
+      .map(function (k) { return k + '=' + encodeURIComponent(String(params[k]).trim()); }).join('&');
+  }
+  function fmtDateTime(ts) {
+    if (!ts) return '—';
+    try { return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }).format(new Date(ts)); }
+    catch (_) { return String(ts); }
+  }
+  function normalizeList(r) {
+    if (Array.isArray(r)) return r;
+    return (r && (r.data || r.reports || r.items || r.ocorrencias)) || [];
+  }
+  function normalizeDetail(r) {
+    if (r && r.report) return { report: r.report, updates: Array.isArray(r.updates) ? r.updates : [] };
+    return { report: r || {}, updates: (r && Array.isArray(r.updates)) ? r.updates : [] };
+  }
+  function reportPhoto(rep) {
+    var foto = rep && (rep.foto || rep.foto_data || rep.fotoData);
+    return typeof foto === 'string' && foto.indexOf('data:image/') === 0 ? foto : null;
+  }
+  function errorText(e) {
+    if (isMigrationPending(e)) return MIGRATION_MSG;
+    if (e && e.status === 403) return 'Seu papel neste sistema não permite esta ação (visualizador só lê). Nada foi salvo.';
+    return 'Não foi possível concluir: ' + ((e && e.message) || 'erro inesperado') + '. Nada foi dado como salvo; tente de novo.';
+  }
+
+  var api = { STATUS: STATUS, CATEGORIAS: CATEGORIAS, MIGRATION_MSG: MIGRATION_MSG, statusLabel: statusLabel,
+    isMigrationPending: isMigrationPending, canWrite: canWrite, canDelete: canDelete, photoOk: photoOk,
+    buildQuery: buildQuery, fmtDateTime: fmtDateTime, normalizeList: normalizeList, normalizeDetail: normalizeDetail,
+    reportPhoto: reportPhoto, errorText: errorText };
+  root.KacOccurrenceReports = api;
+  if (typeof module !== 'undefined') module.exports = api;
+  if (typeof document === 'undefined') return;
+
+  function el(tag, className, text) {
+    var e = document.createElement(tag);
+    if (className) e.className = className;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function field(labelText, control) {
+    var wrap = el('div', 'occ-field');
+    var label = el('label', null, labelText);
+    if (control.id) label.htmlFor = control.id;
+    wrap.append(label, control);
+    return wrap;
+  }
+  function textInput(id, placeholder) {
+    var i = el('input', 'form-control'); i.id = id; i.type = 'text'; i.autocomplete = 'off';
+    if (placeholder) i.placeholder = placeholder;
+    return i;
+  }
+  function statusSelect(id, includeAll) {
+    var sel = el('select', 'form-control'); sel.id = id;
+    if (includeAll) { var all = el('option', null, 'Todos os status'); all.value = ''; sel.appendChild(all); }
+    Object.keys(STATUS).forEach(function (k) { var o = el('option', null, STATUS[k]); o.value = k; sel.appendChild(o); });
+    return sel;
+  }
+  function statusBadge(s) { var b = el('span', 'occ-badge occ-status-' + String(s || 'aberto'), statusLabel(s)); return b; }
+
+  // Bloco de foto reutilizável (criar relatório / nova atualização).
+  function photoPicker() {
+    var foto = null;
+    var box = el('div', 'occ-photo');
+    var preview = el('img', 'occ-photo-preview'); preview.alt = 'Foto anexada ao relatório'; preview.hidden = true;
+    var note = el('p', 'occ-note'); note.setAttribute('role', 'status'); note.setAttribute('aria-live', 'polite');
+    var row = el('div', 'occ-actions');
+    var btnCam = el('button', 'btn-outline', '📷 Tirar foto'); btnCam.type = 'button';
+    var btnUp = el('button', 'btn-outline', '📁 Enviar foto'); btnUp.type = 'button';
+    var btnRemove = el('button', 'btn-outline', 'Remover foto'); btnRemove.type = 'button'; btnRemove.hidden = true;
+    function set(dataUrl) {
+      foto = dataUrl || null;
+      preview.hidden = !foto; if (foto) preview.src = foto; else preview.removeAttribute('src');
+      btnRemove.hidden = !foto;
+      note.textContent = foto ? 'Foto anexada (' + Math.max(1, Math.round(photoBytes(foto) / 1024)) + ' KB).' : '';
+    }
+    async function pick(source) {
+      if (!root.KacPlateCamera || !root.KacPlateCamera.capturePhoto) { note.textContent = 'Câmera indisponível neste aparelho.'; return; }
+      var dataUrl = await root.KacPlateCamera.capturePhoto({ source: source });
+      if (!dataUrl) return;
+      if (!photoOk(dataUrl)) { note.textContent = 'A foto passa de 350 KB mesmo comprimida. Tire outra ou salve sem foto.'; return; }
+      set(dataUrl);
+    }
+    btnCam.addEventListener('click', function () { pick('camera'); });
+    btnUp.addEventListener('click', function () { pick('upload'); });
+    btnRemove.addEventListener('click', function () { set(null); });
+    row.append(btnCam, btnUp, btnRemove);
+    box.append(row, preview, note);
+    return { el: box, value: function () { return foto; }, clear: function () { set(null); } };
+  }
+
+  var dlg = null, lastFocus = null, moduloAtual = 'empresarial';
+  function repo() { return root.VisitorRepository; }
+
+  function dialog() {
+    if (dlg) return dlg;
+    dlg = el('dialog', 'occ-dialog'); dlg.id = 'occDialog';
+    dlg.setAttribute('aria-labelledby', 'occDialogTitle');
+    dlg.addEventListener('close', function () { if (lastFocus && lastFocus.focus) lastFocus.focus(); });
+    document.body.appendChild(dlg);
+    return dlg;
+  }
+  function shell(title) {
+    var d = dialog(); d.textContent = '';
+    var head = el('div', 'occ-head');
+    var h = el('h2', 'occ-title', title); h.id = 'occDialogTitle';
+    var close = el('button', 'occ-close', '✕'); close.type = 'button'; close.setAttribute('aria-label', 'Fechar relatórios');
+    close.addEventListener('click', function () { d.close(); });
+    head.append(h, close);
+    var body = el('div', 'occ-body');
+    d.append(head, body);
+    return body;
+  }
+  function banner(body, text, kind) {
+    var b = el('p', 'occ-banner' + (kind ? ' occ-banner-' + kind : ''), text);
+    b.setAttribute('role', kind === 'erro' ? 'alert' : 'status'); b.setAttribute('aria-live', 'polite');
+    body.prepend(b);
+    return b;
+  }
+
+  /* ---------- Lista + busca ---------- */
+  function showList(body, keepSearch) {
+    body.textContent = '';
+    var writable = canWrite(role());
+    if (!writable) banner(body, 'Você está como visualizador: pode ler os relatórios, sem criar ou atualizar.');
+    var form = el('form', 'occ-search');
+    var search = textInput('occSearch', 'Pessoa, título ou texto…');
+    var de = el('input', 'form-control'); de.type = 'date'; de.id = 'occDe';
+    var ate = el('input', 'form-control'); ate.type = 'date'; ate.id = 'occAte';
+    var status = statusSelect('occStatusFilter', true);
+    if (keepSearch) { search.value = keepSearch.search || ''; de.value = keepSearch.de || ''; ate.value = keepSearch.ate || ''; status.value = keepSearch.status || ''; }
+    var btnSearch = el('button', 'btn-gold occ-btn', 'Buscar'); btnSearch.type = 'submit';
+    form.append(field('Buscar', search), field('De', de), field('Até', ate), field('Status', status), btnSearch);
+    var msg = el('p', 'occ-note'); msg.setAttribute('role', 'status'); msg.setAttribute('aria-live', 'polite');
+    var list = el('ul', 'occ-list');
+    body.append(form, msg, list);
+    if (writable) {
+      var btnNew = el('button', 'btn-gold occ-btn occ-new', '+ Novo relatório'); btnNew.type = 'button';
+      btnNew.addEventListener('click', function () { showCreate(body); });
+      body.insertBefore(btnNew, form);
+    }
+
+    async function load() {
+      var params = { search: search.value, de: de.value, ate: ate.value, status: status.value, modulo: moduloAtual };
+      msg.textContent = 'Carregando relatórios…'; list.textContent = '';
+      try {
+        var rows = normalizeList(await repo().listOccurrences(params));
+        msg.textContent = rows.length ? rows.length + ' relatório(s) encontrado(s).' : 'Nenhum relatório encontrado para esta busca.';
+        rows.forEach(function (rep) {
+          var li = el('li');
+          var item = el('button', 'occ-item'); item.type = 'button';
+          var top = el('span', 'occ-item-top');
+          top.append(el('strong', 'occ-item-title', rep.titulo || 'Relatório sem título'), statusBadge(rep.status));
+          var meta = el('span', 'occ-item-meta',
+            [rep.pessoa_nome, rep.categoria, fmtDateTime(rep.occurred_at || rep.created_at), rep.temFoto || rep.tem_foto ? '📷 com foto' : '']
+              .filter(Boolean).join(' · '));
+          item.append(top, meta);
+          if (rep.descricao) item.append(el('span', 'occ-item-desc', String(rep.descricao).slice(0, 140)));
+          item.addEventListener('click', function () { showDetail(body, rep.id, params); });
+          li.appendChild(item); list.appendChild(li);
+        });
+      } catch (e) {
+        msg.textContent = '';
+        banner(body, isMigrationPending(e) ? MIGRATION_MSG : errorText(e), 'erro');
+      }
+    }
+    form.addEventListener('submit', function (e) { e.preventDefault(); load(); });
+    load();
+  }
+
+  /* ---------- Criar ---------- */
+  function showCreate(body) {
+    body.textContent = '';
+    var form = el('form', 'occ-form');
+    var titulo = textInput('occTitulo', 'Ex.: Entrega recusada na portaria');
+    var pessoa = textInput('occPessoa', 'Nome da pessoa envolvida');
+    var categoria = el('select', 'form-control'); categoria.id = 'occCategoria';
+    CATEGORIAS.forEach(function (c) { var o = el('option', null, c); o.value = c; categoria.appendChild(o); });
+    var status = statusSelect('occStatus');
+    var quando = el('input', 'form-control'); quando.type = 'datetime-local'; quando.id = 'occQuando';
+    var now = new Date(); now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+    quando.value = now.toISOString().slice(0, 16);
+    var descricao = el('textarea', 'form-control'); descricao.id = 'occDescricao'; descricao.rows = 4;
+    descricao.placeholder = 'O que aconteceu, quem estava presente, providências…';
+    var foto = photoPicker();
+    var msg = el('p', 'occ-note'); msg.setAttribute('role', 'status'); msg.setAttribute('aria-live', 'polite');
+    var actions = el('div', 'occ-actions');
+    var back = el('button', 'btn-outline', 'Voltar'); back.type = 'button';
+    back.addEventListener('click', function () { showList(body); });
+    var save = el('button', 'btn-gold occ-btn', 'Salvar relatório'); save.type = 'submit';
+    actions.append(back, save);
+    form.append(field('Título *', titulo), field('Pessoa', pessoa), field('Categoria', categoria),
+      field('Status', status), field('Quando aconteceu', quando), field('Descrição', descricao),
+      field('Foto (opcional)', foto.el), msg, actions);
+    body.appendChild(form);
+    titulo.focus();
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      if (!titulo.value.trim()) { msg.textContent = 'Informe o título do relatório.'; titulo.focus(); return; }
+      var payload = { titulo: titulo.value.trim(), descricao: descricao.value.trim(), pessoa_nome: pessoa.value.trim(),
+        categoria: categoria.value, status: status.value, modulo: moduloAtual,
+        occurred_at: quando.value ? new Date(quando.value).toISOString() : new Date().toISOString() };
+      if (foto.value()) payload.foto = foto.value();
+      save.disabled = true; msg.textContent = 'Salvando…';
+      try {
+        var saved = await repo().createOccurrence(payload);
+        if (saved && saved.queued) { showList(body); banner(body, 'Sem internet: relatório guardado no aparelho e será enviado quando a conexão voltar.'); }
+        else if (saved && saved.id) showDetail(body, saved.id, null, 'Relatório salvo.');
+        else { showList(body); banner(body, 'Relatório salvo.'); }
+      } catch (ex) {
+        save.disabled = false;
+        msg.textContent = '';
+        banner(body, errorText(ex), 'erro'); // formulário continua preenchido p/ tentar de novo
+      }
+    });
+  }
+
+  /* ---------- Detalhe + linha do tempo + atualização ---------- */
+  async function showDetail(body, id, backSearch, notice) {
+    body.textContent = '';
+    var msg = el('p', 'occ-note', 'Carregando relatório…'); msg.setAttribute('role', 'status'); msg.setAttribute('aria-live', 'polite');
+    body.appendChild(msg);
+    var detail;
+    try { detail = normalizeDetail(await repo().getOccurrence(id)); }
+    catch (e) { msg.textContent = ''; banner(body, errorText(e), 'erro'); return; }
+    var rep = detail.report;
+    body.textContent = '';
+    if (notice) banner(body, notice);
+    var back = el('button', 'btn-outline', '← Relatórios'); back.type = 'button';
+    back.addEventListener('click', function () { showList(body, backSearch); });
+    body.appendChild(back);
+
+    var card = el('article', 'occ-detail');
+    var top = el('div', 'occ-item-top');
+    top.append(el('h3', 'occ-detail-title', rep.titulo || 'Relatório sem título'), statusBadge(rep.status));
+    card.appendChild(top);
+    card.appendChild(el('p', 'occ-item-meta',
+      [rep.pessoa_nome, rep.categoria, 'Aconteceu em ' + fmtDateTime(rep.occurred_at), rep.created_by ? 'Registrado por ' + rep.created_by : '']
+        .filter(Boolean).join(' · ')));
+    if (rep.descricao) card.appendChild(el('p', 'occ-detail-desc', rep.descricao));
+    var foto = reportPhoto(rep);
+    if (foto) { var img = el('img', 'occ-detail-photo'); img.src = foto; img.alt = 'Foto do relatório'; card.appendChild(img); }
+    body.appendChild(card);
+
+    body.appendChild(el('h3', 'occ-sub', 'Linha do tempo'));
+    var updates = detail.updates.slice().sort(function (a, b) { return String(a.created_at || '').localeCompare(String(b.created_at || '')); });
+    if (!updates.length) body.appendChild(el('p', 'occ-note', 'Sem atualizações ainda.'));
+    var ol = el('ol', 'occ-timeline');
+    updates.forEach(function (u) {
+      var li = el('li', 'occ-update');
+      var head = el('div', 'occ-item-top');
+      head.append(el('strong', null, fmtDateTime(u.created_at)), statusBadge(u.status_to || u.status || rep.status));
+      li.appendChild(head);
+      if (u.status_from && u.status_to && u.status_from !== u.status_to) {
+        li.appendChild(el('p', 'occ-item-meta', statusLabel(u.status_from) + ' → ' + statusLabel(u.status_to)));
+      }
+      if (u.texto) li.appendChild(el('p', 'occ-detail-desc', u.texto));
+      var uf = reportPhoto(u);
+      if (uf) { var uimg = el('img', 'occ-detail-photo'); uimg.src = uf; uimg.alt = 'Foto da atualização'; li.appendChild(uimg); }
+      var author = u.author || u.created_by;
+      if (author) li.appendChild(el('p', 'occ-item-meta', 'Por ' + author));
+      ol.appendChild(li);
+    });
+    body.appendChild(ol);
+
+    if (!canWrite(role())) {
+      body.appendChild(el('p', 'occ-note', 'Visualizador: leitura apenas.'));
+      return;
+    }
+    var form = el('form', 'occ-form occ-update-form');
+    form.appendChild(el('h3', 'occ-sub', 'Adicionar atualização'));
+    var texto = el('textarea', 'form-control'); texto.id = 'occUpdateTexto'; texto.rows = 3;
+    texto.placeholder = 'Nova informação, providência, retorno da pessoa…';
+    var novoStatus = el('select', 'form-control'); novoStatus.id = 'occUpdateStatus';
+    var keep = el('option', null, 'Manter status (' + statusLabel(rep.status) + ')'); keep.value = ''; novoStatus.appendChild(keep);
+    Object.keys(STATUS).forEach(function (k) { var o = el('option', null, STATUS[k]); o.value = k; novoStatus.appendChild(o); });
+    var fotoUp = photoPicker();
+    var umsg = el('p', 'occ-note'); umsg.setAttribute('role', 'status'); umsg.setAttribute('aria-live', 'polite');
+    var actions = el('div', 'occ-actions');
+    var save = el('button', 'btn-gold occ-btn', 'Salvar atualização'); save.type = 'submit';
+    actions.appendChild(save);
+    if (canDelete(role())) {
+      var del = el('button', 'btn-outline occ-danger', 'Excluir relatório'); del.type = 'button';
+      del.addEventListener('click', async function () {
+        if (!root.confirm('Excluir este relatório e toda a linha do tempo?')) return;
+        del.disabled = true;
+        try { await repo().deleteOccurrence(id); showList(body, backSearch); banner(body, 'Relatório excluído.'); }
+        catch (ex) { del.disabled = false; banner(body, errorText(ex), 'erro'); }
+      });
+      actions.appendChild(del);
+    }
+    form.append(field('Atualização *', texto), field('Novo status', novoStatus), field('Foto (opcional)', fotoUp.el), umsg, actions);
+    body.appendChild(form);
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      if (!texto.value.trim()) { umsg.textContent = 'Escreva a atualização.'; texto.focus(); return; }
+      var payload = { texto: texto.value.trim() };
+      if (novoStatus.value) payload.status = novoStatus.value;
+      if (fotoUp.value()) payload.foto = fotoUp.value();
+      save.disabled = true; umsg.textContent = 'Salvando…';
+      try {
+        var saved = await repo().addOccurrenceUpdate(id, payload);
+        if (saved && saved.queued) { umsg.textContent = 'Sem internet: atualização guardada no aparelho e será enviada quando a conexão voltar.'; texto.value = ''; fotoUp.clear(); save.disabled = false; }
+        else showDetail(body, id, backSearch, 'Atualização salva.');
+      } catch (ex) {
+        save.disabled = false; umsg.textContent = '';
+        banner(body, errorText(ex), 'erro');
+      }
+    });
+  }
+
+  function open(modulo, trigger) {
+    moduloAtual = modulo === 'residencial' ? 'residencial' : 'empresarial';
+    lastFocus = trigger || document.activeElement;
+    var body = shell('Relatórios de ocorrência');
+    var d = dialog();
+    if (typeof d.showModal === 'function') { if (!d.open) d.showModal(); } else d.setAttribute('open', '');
+    showList(body);
+  }
+  api.open = open;
+
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest && e.target.closest('#btnOccurrences, [data-occ-open]');
+    if (!btn) return;
+    e.preventDefault();
+    open(btn.getAttribute('data-occ-module') || (/residencial/.test(location.pathname) ? 'residencial' : 'empresarial'), btn);
+  });
 })(typeof window !== 'undefined' ? window : globalThis);
 
 ;
@@ -3664,7 +4271,7 @@ window.KomodoParticles = (function () {
 (function (root) {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
-  var MAP = { 'new': 'btnOpenModal', saved: 'btnSavedVisitors', invites: 'btnInvites', alerts: 'btnAlerts', dashboard: 'btnOpenDashboard', pdf: 'btnExportPDF', config: 'btnOpenConfig', logout: 'btnLogout' };
+  var MAP = { 'new': 'btnOpenModal', saved: 'btnSavedVisitors', invites: 'btnInvites', alerts: 'btnAlerts', occurrences: 'btnOccurrences', dashboard: 'btnOpenDashboard', pdf: 'btnExportPDF', config: 'btnOpenConfig', logout: 'btnLogout' };
   function nav(action) {
     if (action === 'agenda') { root.scrollTo({ top: 0, behavior: 'smooth' }); var c = $('cardsContainer'); if (c) c.focus(); return; }
     if (action === 'search') { var s = $('globalSearch'); if (s) { s.scrollIntoView({ block: 'center' }); s.focus(); } return; }
