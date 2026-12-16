@@ -75,8 +75,8 @@ echo "== aapt2 compile/link =="
   --java "$WORK/gen" \
   --min-sdk-version 24 \
   --target-sdk-version 34 \
-  --version-code 2 \
-  --version-name 2.0 \
+  --version-code 4 \
+  --version-name 4.0 \
   "$WORK/compiled.zip"
 
 echo "== javac =="
