@@ -1,4 +1,4 @@
-/*! Guardião Komodo — bundle residencial (gerado por scripts/build-bundles.mjs, não editar) src-sha256=274ecb66b69548a2b0ec2b9b92f5ae5b26c5df63db8d77b264a62e28722655ea */
+/*! Guardião Komodo — bundle residencial (gerado por scripts/build-bundles.mjs, não editar) src-sha256=fcbddc8a76891e202a587d087592f5015760febf10c91fa8a30a0a42891766cc */
 /* src/core/KomodoDate.js */
 /**
  * KomodoDate — data "de hoje" sempre no fuso America/Sao_Paulo,
@@ -4271,7 +4271,7 @@ window.KomodoParticles = (function () {
 (function (root) {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
-  var MAP = { 'new': 'btnOpenModal', saved: 'btnSavedVisitors', invites: 'btnInvites', alerts: 'btnAlerts', occurrences: 'btnOccurrences', dashboard: 'btnOpenDashboard', pdf: 'btnExportPDF', config: 'btnOpenConfig', logout: 'btnLogout' };
+  var MAP = { 'new': 'btnOpenModal', saved: 'btnSavedVisitors', invites: 'btnInvites', alerts: 'btnAlerts', occurrences: 'btnOccurrences', techops: 'btnTechOps', dashboard: 'btnOpenDashboard', pdf: 'btnExportPDF', config: 'btnOpenConfig', logout: 'btnLogout' };
   function nav(action) {
     if (action === 'agenda') { root.scrollTo({ top: 0, behavior: 'smooth' }); var c = $('cardsContainer'); if (c) c.focus(); return; }
     if (action === 'search') { var s = $('globalSearch'); if (s) { s.scrollIntoView({ block: 'center' }); s.focus(); } return; }
