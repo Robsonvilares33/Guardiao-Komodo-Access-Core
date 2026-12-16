@@ -7,8 +7,8 @@ on:
 
 concurrency:
   # Give main runs unique groups so pending runs cannot replace one another.
-  group: \u0024{{ github.workflow }}-\u0024{{ github.event.pull_request.head.repo.full_name || github.repository }}-\u0024{{ github.event.pull_request.head.ref || github.ref_name }}-\u0024{{ (github.ref == 'refs/heads/main' || github.event.pull_request.head.ref == 'main') && github.run_id || 'shared' }}
-  cancel-in-progress: \u0024{{ github.ref != 'refs/heads/main' && github.event.pull_request.head.ref != 'main' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ (github.ref == 'refs/heads/main' || github.event.pull_request.head.ref == 'main') && github.run_id || 'shared' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event.pull_request.head.ref != 'main' }}
 
 permissions:
   contents: read
@@ -27,7 +27,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: \u0024{{ matrix.node-version }}
+          node-version: ${{ matrix.node-version }}
       - name: Run unit tests
         # This glob covers tests directly under tests/; nested suites are excluded.
         run: node --test tests/*.test.cjs
