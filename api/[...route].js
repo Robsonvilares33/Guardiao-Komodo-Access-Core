@@ -499,7 +499,8 @@ module.exports=async function handler(req,res){
       if(!prep.ok)return reply(res,prep.status,{success:false,code:prep.reason,message:prep.status===429?'Limite de uso da IA atingido.':prep.status===422?'Pergunta não permitida.':'Recurso de IA indisponível.'});
       const today=KomodoDate.todayISO();
       // Visitas do chat com atendimento_tipo; sem a coluna (017 pendente) degrada p/ 'presencial'.
-      const chatVisits=async suffix=>{const base=`select=id,modulo,data,hora,status`;if(atendimentoKnown()){try{const r=await db(VISITORS,{query:`${base},atendimento_tipo&${ORG}&${suffix}`});atendimentoFound();return r||[];}catch(e){if(!atendimentoMissing(e))throw e;}}return ((await db(VISITORS,{query:`${base}&${ORG}&${suffix}`}))||[]).map(r=>({atendimento_tipo:'presencial',...r}));};
+      const canSeeNames=session.orgRole!=='viewer';
+      const chatVisits=async suffix=>{const base=`select=id,modulo,data,hora,status${canSeeNames?',nome':''}`;if(atendimentoKnown()){try{const r=await db(VISITORS,{query:`${base},atendimento_tipo&${ORG}&${suffix}`});atendimentoFound();return r||[];}catch(e){if(!atendimentoMissing(e))throw e;}}return ((await db(VISITORS,{query:`${base}&${ORG}&${suffix}`}))||[]).map(r=>({atendimento_tipo:'presencial',...r}));};
       const recs=await chatVisits(`data=eq.${today}&order=hora.asc&limit=50`);
       // Histórico determinístico do banco da org: período citado na pergunta ou as
       // 20 visitas mais recentes. Sem isso o chat só enxergava hoje + top 5 vetorial
@@ -513,10 +514,15 @@ module.exports=async function handler(req,res){
       // Tabela ausente (migration pendente) = lista vazia, o chat segue sem esse contexto.
       let ocorrencias=[];try{ocorrencias=await db('kac_occurrence_reports',{query:`select=occurred_at,modulo,categoria,status,titulo,pessoa_nome&${ORG}${period?`&occurred_at=gte.${encodeURIComponent(period.de+'T00:00:00-03:00')}&occurred_at=lte.${encodeURIComponent(period.ate+'T23:59:59-03:00')}`:''}&order=occurred_at.desc&limit=15`})||[];}catch(e){ocorrencias=[];}
       if(session.orgRole==='viewer')ocorrencias=ocorrencias.map(({pessoa_nome:_p,...rest})=>rest);
+      // Visitas da pessoa citada na pergunta (nome só p/ não-viewer): busca determinística
+      // por nome p/ o chat nunca negar visita existente (bug 16/12: visitas anônimas no contexto).
+      let personVisits=[];
+      if(canSeeNames){try{const mentioned=AIG.mentionedNames(prep.question,[...savedRows.map(v=>v.nome),...ocorrencias.map(o=>o.pessoa_nome),...(recs||[]).map(r=>r.nome),...histDb.map(r=>r.nome)]);
+        for(const nome of mentioned.slice(0,3))personVisits.push(...await chatVisits(`nome=ilike.*${encodeURIComponent(nome)}*&order=data.desc,hora.desc&limit=20`));}catch(e){personVisits=[];}}
       // Histórico relevante via busca vetorial (best-effort), somado ao determinístico.
       const history=await searchHistoryBestEffort(session.orgId,prep.question);
-      const context=mergeChatContext([...(recs||[]),...histDb],history);
-      try{const out=await AIP.chat(AIG.buildMessages(prep.question,context.records,{savedVisitors,savedTotal:savedRows.length,ocorrencias,includeOccurrencePerson:session.orgRole!=='viewer'}));const chk=AIG.checkOutput(out.text);
+      const context=mergeChatContext([...personVisits,...(recs||[]),...histDb],history);
+      try{const out=await AIP.chat(AIG.buildMessages(prep.question,context.records,{savedVisitors,savedTotal:savedRows.length,ocorrencias,includeOccurrencePerson:canSeeNames,includeVisitPerson:canSeeNames}));const chk=AIG.checkOutput(out.text);
         await audit(session,'ai.chat',null,{tokens:out.tokens,redacted:Object.keys(prep.redacted||{}),blocked:chk.blocked,vectorResults:context.vectorUsed,occurrences:ocorrencias.length},'ai');
         return reply(res,200,{success:true,data:chk.text,bloqueada:chk.blocked,aviso:'Sugestão gerada por IA; a decisão é do operador.'});}
       catch(e){console.error('KAC ai error:',String(e&&e.message||'').replace(/[^A-Z_]/g,'').slice(0,30));return reply(res,e&&e.status===429?429:503,{success:false,message:'Recurso de IA indisponível no momento.'});}}return reply(res,404,{success:false,message:'Rota não encontrada.'});

@@ -55,7 +55,7 @@ test('vetor ligado: histórico de outubro entra no contexto junto de hoje; audit
   assert.ok(!seen[0].question.includes('ABC-1234') && seen[0].question.includes('[PLACA]'), 'embedding recebe pergunta redigida: ' + seen[0].question);
   const sent = JSON.stringify(groq[0]);
   assert.match(sent, /2026-10-13/); assert.match(sent, /2026-10-19/); assert.match(sent, /09:00/, 'registro de hoje continua no contexto');
-  assert.ok(!sent.includes('Visitante Secreto') && !sent.includes('hoje1') && !sent.includes('out1'), 'sem nome nem ids no prompt');
+  assert.ok(sent.includes('Visitante Secreto') && !sent.includes('hoje1') && !sent.includes('out1'), 'nome da própria org p/ não-viewer, sem ids no prompt');
   const a = T.kac_audit_log.at(-1); assert.equal(a.action, 'ai.chat'); assert.equal(a.meta.vectorResults, 3);
   assert.ok(!JSON.stringify(a).includes('outubro'), 'auditoria sem conteúdo da pergunta');
 });
@@ -93,7 +93,7 @@ test('dedupe: visita de hoje vinda do índice não entra duas vezes', async () =
   const r = await call({ pergunta: 'visitas de outubro e de hoje?' });
   assert.equal(r.status, 200);
   const sent = JSON.stringify(groq[0]);
-  assert.equal((sent.match(/09:00/g) || []).length, 1, sent);
+  assert.equal((sent.match(/\\"hora\\":\\"09:00\\"/g) || []).length, 1, sent); // 1 visita (resumoPorPessoa repete o horário)
   assert.match(sent, /2026-10-13/);
   assert.equal(T.kac_audit_log.at(-1).meta.vectorResults, 1);
 });

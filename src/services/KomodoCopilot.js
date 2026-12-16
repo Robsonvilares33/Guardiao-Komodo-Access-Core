@@ -69,7 +69,7 @@ class KomodoCopilot {
     this._appendMsg('<div class="chat-loader"><span></span><span></span><span></span></div>', 'bot', loaderId);
 
     try {
-      const systemPrompt = "Você é o Guardião Komodo, IA de segurança e gestão de acesso. Responda de forma concisa e direta. SE o usuário pedir para CADASTRAR, REGISTRAR ou INSERIR, responda APENAS com um JSON neste formato exato (sem formatação markdown): {\"action\": \"CADASTRO\", \"data\": {\"nome\": \"...\", \"doc\": \"...\", \"placa\": \"...\", \"cor\": \"...\"}}. Caso contrário, responda normalmente em texto livre.";
+      const systemPrompt = "Você é o Guardião Komodo, IA de segurança e gestão de acesso. Responda de forma concisa, direta e humana, em português. Situação da visita sempre por extenso (Agendado, Aguardando, Concluído, Em atendimento, Cancelado ou Faltou) e tipo como Online ou Presencial; nunca cite código numérico de status (nada de \"status 0/2\"), nome de campo interno nem \"módulo empresarial/residencial/clínica\" (se precisar da área, diga \"área empresarial\", \"área residencial\" ou \"área clínica\"). Visita Concluído é visita realizada: havendo visita da pessoa citada, nunca diga que não há visitas dela. SE o usuário pedir para CADASTRAR, REGISTRAR ou INSERIR, responda APENAS com um JSON neste formato exato (sem formatação markdown): {\"action\": \"CADASTRO\", \"data\": {\"nome\": \"...\", \"doc\": \"...\", \"placa\": \"...\", \"cor\": \"...\"}}. Caso contrário, responda normalmente em texto livre.";
 
       // [REFATORAÇÃO FASE 2] Usando a Factory em vez de fetch hardcoded
       const aiEngine = window.AiProviderFactory.getProvider();
@@ -106,7 +106,7 @@ class KomodoCopilot {
            alert("Função de auto-preenchimento não encontrada na tela atual.");
         }
       } else {
-        if (loader) this._renderMd(loader, response);
+        if (loader) this._renderMd(loader, this._humanize(response));
       }
     } catch (e) {
       const loader = document.getElementById(loaderId);
@@ -126,9 +126,40 @@ class KomodoCopilot {
         new Promise((r) => setTimeout(() => r(null), 5000)),
       ]);
       if (!Array.isArray(rows) || !rows.length) return null;
-      const lines = rows.map((r) => ['visita', r.modulo, r.data, r.hora, 'status ' + r.status].filter(Boolean).join(' '));
+      // Contexto já humano (situação/tipo por extenso, data BR): o modelo não tem
+      // código interno p/ despejar na resposta ("status 2", "módulo empresarial").
+      const lines = rows.map((r) => {
+        const data = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(r.data || ''));
+        const quando = [data ? `${data[3]}/${data[2]}/${data[1]}` : r.data, r.hora ? 'às ' + r.hora : null]
+          .filter(Boolean).join(' ');
+        const tipo = r.atendimento_tipo === 'online' ? 'Online'
+          : r.atendimento_tipo === 'presencial' ? 'Presencial' : null;
+        return ['visita', quando, KomodoCopilot.STATUS_LABEL[Number(r.status)] || null, tipo]
+          .filter(Boolean).join(', ');
+      });
       return '<historico>' + lines.join(' | ') + '</historico>';
     } catch (e) { return null; }
+  }
+
+  // Rede de segurança na exibição: código interno que escapar do modelo vira texto
+  // humano ("status 0/2" -> "status Agendado/Concluído"; "módulo empresarial" ->
+  // "área empresarial"). Não roda no JSON de CADASTRO (parseado antes daqui).
+  _humanize(text) {
+    let s = String(text == null ? '' : text);
+    s = s.replace(/\bstatusLabel\b/g, 'status');
+    s = s.replace(/\batendimento_tipo\b\s*[:=]?\s*"?(online|presencial)\b"?/gi,
+      (_, t) => 'atendimento ' + (t.toLowerCase() === 'online' ? 'Online' : 'Presencial'));
+    s = s.replace(/\b(atendimento|tipo)\s+(online|presencial)\b/gi,
+      (_, k, t) => k.toLowerCase() + ' ' + (t.toLowerCase() === 'online' ? 'Online' : 'Presencial'));
+    s = s.replace(/\bm[óo]dulo\b\s*[:=]?\s*"?(empresarial|residencial|cl[íi]nica)\b"?/gi,
+      (_, m) => 'área ' + m.toLowerCase().replace('clinica', 'clínica'));
+    s = s.replace(/\bstatus\b\s*[:#]?\s*([0-5](?:\s*\/\s*[0-5])+)\b/gi,
+      (_, list) => 'status ' + list.split('/').map((x) => KomodoCopilot.STATUS_LABEL[Number(x.trim())]).join('/'));
+    s = s.replace(/\bstatus\b\s*[:#]?\s*([0-5])\b/gi,
+      (_, n) => 'status ' + KomodoCopilot.STATUS_LABEL[Number(n)]);
+    s = s.replace(/\bem_acompanhamento\b/gi, 'em acompanhamento');
+    s = s.replace(/\bsem_modulo\b/gi, 'sem área definida');
+    return s;
   }
 
   _appendMsg(content, sender, id = null) {
@@ -183,6 +214,8 @@ class KomodoCopilot {
     return html;
   }
 }
+
+KomodoCopilot.STATUS_LABEL = { 0: 'Agendado', 1: 'Aguardando', 2: 'Concluído', 3: 'Em atendimento', 4: 'Cancelado', 5: 'Faltou' };
 
 window.komodoCopilot = new KomodoCopilot();
 window.startVoice = (inputId, statusId) => window.komodoCopilot.startVoice(inputId, statusId);

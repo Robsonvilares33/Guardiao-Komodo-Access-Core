@@ -1,4 +1,4 @@
-/*! Guardião Komodo — bundle residencial (gerado por scripts/build-bundles.mjs, não editar) src-sha256=fcbddc8a76891e202a587d087592f5015760febf10c91fa8a30a0a42891766cc */
+/*! Guardião Komodo — bundle residencial (gerado por scripts/build-bundles.mjs, não editar) src-sha256=45e77b4bb7b178850fa646403886f034c573f49146d6e76c759a8035c76760d1 */
 /* src/core/KomodoDate.js */
 /**
  * KomodoDate — data "de hoje" sempre no fuso America/Sao_Paulo,
@@ -638,8 +638,23 @@
             var regId = btnDel.getAttribute('data-delid');
             var reg = state.dailyData.find(r => r.id === regId);
             if (!reg) return;
-            if (!confirm('Tem certeza que deseja excluir "' + reg.nome + '"?')) return;
-            
+            // Confirmação na própria UI (window.confirm não funciona no app/navegador de teste):
+            // 1º toque arma o botão, 2º toque em até 10 s exclui.
+            if (btnDel.getAttribute('data-confirm-delete') !== '1') {
+                btnDel.setAttribute('data-confirm-delete', '1');
+                if (!btnDel.getAttribute('data-label')) btnDel.setAttribute('data-label', btnDel.textContent);
+                btnDel.textContent = 'Confirmar exclusão de "' + reg.nome + '"? Toque de novo';
+                btnDel.classList.add('confirm-delete');
+                setTimeout(function () {
+                    if (btnDel.isConnected && btnDel.getAttribute('data-confirm-delete') === '1') {
+                        btnDel.removeAttribute('data-confirm-delete');
+                        btnDel.textContent = btnDel.getAttribute('data-label') || 'Excluir';
+                        btnDel.classList.remove('confirm-delete');
+                    }
+                }, 10000);
+                return;
+            }
+            btnDel.removeAttribute('data-confirm-delete');
             var card = btnDel.closest('.card');
             card.classList.add('removing');
             
@@ -647,7 +662,7 @@
                 await window.VisitorRepository.delete(reg.id);
                 if (window.renderController) window.renderController.reloadDailyData(state.diaAtivo, 'residencial');
             } catch(ex) {
-                alert("Erro ao deletar: " + ex.message);
+                btnDel.textContent = 'Erro ao excluir: ' + ex.message;
                 card.classList.remove('removing');
             }
             return;
@@ -3948,8 +3963,15 @@ window.KomodoParticles = (function () {
     return (r && (r.data || r.reports || r.items || r.ocorrencias)) || [];
   }
   function normalizeDetail(r) {
-    if (r && r.report) return { report: r.report, updates: Array.isArray(r.updates) ? r.updates : [] };
-    return { report: r || {}, updates: (r && Array.isArray(r.updates)) ? r.updates : [] };
+    // Contrato real da API (lib/occurrence-reports.cjs): o detalhe vem plano
+    // (ApiService já desembrulha `data`) com a linha do tempo em
+    // `atualizacoes`. Ler só `updates` fazia a timeline nascer vazia mesmo
+    // com a atualização salva e o status já mudado (bug 16/12/2026).
+    var d = (r && r.data && typeof r.data === 'object' && !Array.isArray(r.data)) ? r.data : r;
+    var report = (d && d.report) || d || {};
+    var updates = [d && d.updates, d && d.atualizacoes, report.updates, report.atualizacoes]
+      .filter(Array.isArray)[0] || [];
+    return { report: report, updates: updates };
   }
   function reportPhoto(rep) {
     var foto = rep && (rep.foto || rep.foto_data || rep.fotoData);
@@ -4217,14 +4239,32 @@ window.KomodoParticles = (function () {
     var save = el('button', 'btn-gold occ-btn', 'Salvar atualização'); save.type = 'submit';
     actions.appendChild(save);
     if (canDelete(role())) {
-      var del = el('button', 'btn-outline occ-danger', 'Excluir relatório'); del.type = 'button';
-      del.addEventListener('click', async function () {
-        if (!root.confirm('Excluir este relatório e toda a linha do tempo?')) return;
-        del.disabled = true;
-        try { await repo().deleteOccurrence(id); showList(body, backSearch); banner(body, 'Relatório excluído.'); }
-        catch (ex) { del.disabled = false; banner(body, errorText(ex), 'erro'); }
-      });
-      actions.appendChild(del);
+      // Confirmação na própria UI (sem window.confirm, que não tem efeito
+      // em alguns navegadores/webviews): o botão vira "Confirmar exclusão?
+      // Sim/Não" inline; "Não" volta ao botão, "Sim" exclui uma única vez.
+      var delBox = el('span', 'occ-delete');
+      var renderDelete = function () {
+        delBox.textContent = '';
+        var del = el('button', 'btn-outline occ-danger', 'Excluir relatório'); del.type = 'button';
+        del.addEventListener('click', function () {
+          delBox.textContent = '';
+          var sim = el('button', 'btn-outline occ-danger', 'Sim'); sim.type = 'button';
+          sim.setAttribute('aria-label', 'Sim, excluir este relatório e toda a linha do tempo');
+          var nao = el('button', 'btn-outline', 'Não'); nao.type = 'button';
+          nao.setAttribute('aria-label', 'Não, manter o relatório');
+          nao.addEventListener('click', renderDelete);
+          sim.addEventListener('click', async function () {
+            sim.disabled = true; nao.disabled = true;
+            try { await repo().deleteOccurrence(id); showList(body, backSearch); banner(body, 'Relatório excluído.'); }
+            catch (ex) { renderDelete(); banner(body, errorText(ex), 'erro'); }
+          });
+          delBox.append(el('span', null, 'Confirmar exclusão? '), sim, nao);
+          nao.focus();
+        });
+        delBox.appendChild(del);
+      };
+      renderDelete();
+      actions.appendChild(delBox);
     }
     form.append(field('Atualização *', texto), field('Novo status', novoStatus), field('Foto (opcional)', fotoUp.el), umsg, actions);
     body.appendChild(form);
@@ -4650,7 +4690,7 @@ class KomodoCopilot {
     this._appendMsg('<div class="chat-loader"><span></span><span></span><span></span></div>', 'bot', loaderId);
 
     try {
-      const systemPrompt = "Você é o Guardião Komodo, IA de segurança e gestão de acesso. Responda de forma concisa e direta. SE o usuário pedir para CADASTRAR, REGISTRAR ou INSERIR, responda APENAS com um JSON neste formato exato (sem formatação markdown): {\"action\": \"CADASTRO\", \"data\": {\"nome\": \"...\", \"doc\": \"...\", \"placa\": \"...\", \"cor\": \"...\"}}. Caso contrário, responda normalmente em texto livre.";
+      const systemPrompt = "Você é o Guardião Komodo, IA de segurança e gestão de acesso. Responda de forma concisa, direta e humana, em português. Situação da visita sempre por extenso (Agendado, Aguardando, Concluído, Em atendimento, Cancelado ou Faltou) e tipo como Online ou Presencial; nunca cite código numérico de status (nada de \"status 0/2\"), nome de campo interno nem \"módulo empresarial/residencial/clínica\" (se precisar da área, diga \"área empresarial\", \"área residencial\" ou \"área clínica\"). Visita Concluído é visita realizada: havendo visita da pessoa citada, nunca diga que não há visitas dela. SE o usuário pedir para CADASTRAR, REGISTRAR ou INSERIR, responda APENAS com um JSON neste formato exato (sem formatação markdown): {\"action\": \"CADASTRO\", \"data\": {\"nome\": \"...\", \"doc\": \"...\", \"placa\": \"...\", \"cor\": \"...\"}}. Caso contrário, responda normalmente em texto livre.";
 
       // [REFATORAÇÃO FASE 2] Usando a Factory em vez de fetch hardcoded
       const aiEngine = window.AiProviderFactory.getProvider();
@@ -4687,7 +4727,7 @@ class KomodoCopilot {
            alert("Função de auto-preenchimento não encontrada na tela atual.");
         }
       } else {
-        if (loader) this._renderMd(loader, response);
+        if (loader) this._renderMd(loader, this._humanize(response));
       }
     } catch (e) {
       const loader = document.getElementById(loaderId);
@@ -4707,9 +4747,40 @@ class KomodoCopilot {
         new Promise((r) => setTimeout(() => r(null), 5000)),
       ]);
       if (!Array.isArray(rows) || !rows.length) return null;
-      const lines = rows.map((r) => ['visita', r.modulo, r.data, r.hora, 'status ' + r.status].filter(Boolean).join(' '));
+      // Contexto já humano (situação/tipo por extenso, data BR): o modelo não tem
+      // código interno p/ despejar na resposta ("status 2", "módulo empresarial").
+      const lines = rows.map((r) => {
+        const data = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(r.data || ''));
+        const quando = [data ? `${data[3]}/${data[2]}/${data[1]}` : r.data, r.hora ? 'às ' + r.hora : null]
+          .filter(Boolean).join(' ');
+        const tipo = r.atendimento_tipo === 'online' ? 'Online'
+          : r.atendimento_tipo === 'presencial' ? 'Presencial' : null;
+        return ['visita', quando, KomodoCopilot.STATUS_LABEL[Number(r.status)] || null, tipo]
+          .filter(Boolean).join(', ');
+      });
       return '<historico>' + lines.join(' | ') + '</historico>';
     } catch (e) { return null; }
+  }
+
+  // Rede de segurança na exibição: código interno que escapar do modelo vira texto
+  // humano ("status 0/2" -> "status Agendado/Concluído"; "módulo empresarial" ->
+  // "área empresarial"). Não roda no JSON de CADASTRO (parseado antes daqui).
+  _humanize(text) {
+    let s = String(text == null ? '' : text);
+    s = s.replace(/\bstatusLabel\b/g, 'status');
+    s = s.replace(/\batendimento_tipo\b\s*[:=]?\s*"?(online|presencial)\b"?/gi,
+      (_, t) => 'atendimento ' + (t.toLowerCase() === 'online' ? 'Online' : 'Presencial'));
+    s = s.replace(/\b(atendimento|tipo)\s+(online|presencial)\b/gi,
+      (_, k, t) => k.toLowerCase() + ' ' + (t.toLowerCase() === 'online' ? 'Online' : 'Presencial'));
+    s = s.replace(/\bm[óo]dulo\b\s*[:=]?\s*"?(empresarial|residencial|cl[íi]nica)\b"?/gi,
+      (_, m) => 'área ' + m.toLowerCase().replace('clinica', 'clínica'));
+    s = s.replace(/\bstatus\b\s*[:#]?\s*([0-5](?:\s*\/\s*[0-5])+)\b/gi,
+      (_, list) => 'status ' + list.split('/').map((x) => KomodoCopilot.STATUS_LABEL[Number(x.trim())]).join('/'));
+    s = s.replace(/\bstatus\b\s*[:#]?\s*([0-5])\b/gi,
+      (_, n) => 'status ' + KomodoCopilot.STATUS_LABEL[Number(n)]);
+    s = s.replace(/\bem_acompanhamento\b/gi, 'em acompanhamento');
+    s = s.replace(/\bsem_modulo\b/gi, 'sem área definida');
+    return s;
   }
 
   _appendMsg(content, sender, id = null) {
@@ -4764,6 +4835,8 @@ class KomodoCopilot {
     return html;
   }
 }
+
+KomodoCopilot.STATUS_LABEL = { 0: 'Agendado', 1: 'Aguardando', 2: 'Concluído', 3: 'Em atendimento', 4: 'Cancelado', 5: 'Faltou' };
 
 window.komodoCopilot = new KomodoCopilot();
 window.startVoice = (inputId, statusId) => window.komodoCopilot.startVoice(inputId, statusId);
