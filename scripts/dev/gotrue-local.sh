@@ -65,6 +65,17 @@ verify_installations() {
   verify_mailpit_install
 }
 
+# mv -Tn differs across coreutils versions when a destination already exists:
+# some return 0, others return 1. Decide from the resulting paths, then validate.
+publish_install() {
+  local payload=$1 target=$2 name=$3 verifier=$4 mv_status=0
+  mv -Tn -- "$payload" "$target" || mv_status=$?
+  if path_exists "$payload" && ! path_exists "$target"; then
+    fail "Não foi possível publicar a instalação $name em $target (mv exit $mv_status)"
+  fi
+  "$verifier"
+}
+
 verify_archive_sha256() {
   local archive=$1 expected=$2 label=$3 actual
   actual="$(sha256sum -- "$archive" | awk '{print $1}')"
@@ -129,12 +140,8 @@ install_auth() (
   tree_sha="$(cd "$payload" && find migrations -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | awk '{print $1}')"
   [[ "$tree_sha" == "$AUTH_MIGRATIONS_SHA256" ]] || fail "Migrações extraídas não correspondem ao SHA-256 pinado"
   if path_exists "$AUTH_INSTALL"; then verify_auth_install; return 0; fi
-  mv -Tn -- "$payload" "$AUTH_INSTALL"
-  if path_exists "$payload" && ! path_exists "$AUTH_INSTALL"; then
-    fail "Não foi possível publicar a instalação GoTrue em $AUTH_INSTALL"
-  fi
   # Se outro escritor publicou primeiro, valide-o; não aninhe nem sobrescreva staging.
-  verify_auth_install
+  publish_install "$payload" "$AUTH_INSTALL" "GoTrue" verify_auth_install
 )
 
 install_mailpit() (
@@ -155,12 +162,8 @@ install_mailpit() (
   [[ -f "$payload/mailpit" && ! -L "$payload/mailpit" && -x "$payload/mailpit" ]] || fail "O asset Mailpit não contém um binário mailpit executável"
   verify_file_sha256 "$payload/mailpit" "$MAILPIT_BINARY_SHA256" "Binário Mailpit extraído"
   if path_exists "$MAILPIT_INSTALL"; then verify_mailpit_install; return 0; fi
-  mv -Tn -- "$payload" "$MAILPIT_INSTALL"
-  if path_exists "$payload" && ! path_exists "$MAILPIT_INSTALL"; then
-    fail "Não foi possível publicar a instalação Mailpit em $MAILPIT_INSTALL"
-  fi
   # Se outro escritor publicou primeiro, valide-o; não aninhe nem sobrescreva staging.
-  verify_mailpit_install
+  publish_install "$payload" "$MAILPIT_INSTALL" "Mailpit" verify_mailpit_install
 )
 
 setup() {
