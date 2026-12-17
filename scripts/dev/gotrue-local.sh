@@ -105,6 +105,10 @@ verify_tar_paths() {
     mode="${member:0:10}"
     case "${mode:0:1}" in
       -|d) ;;
+      l)
+        # O release GoTrue verificado por SHA inclui somente o alias gotrue -> auth.
+        [[ "$member" == *' gotrue -> auth' ]] || fail "Symlink inesperado no tar: $archive"
+        ;;
       *) fail "Tipo de membro tar não permitido (${mode:0:1}): $archive" ;;
     esac
     if [[ "${mode:3:1}" == [sS] || "${mode:6:1}" == [sS] || "${mode:9:1}" == [tT] ]]; then

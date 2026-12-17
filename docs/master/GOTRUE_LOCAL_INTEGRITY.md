@@ -7,7 +7,7 @@ Esta nota descreve o comportamento de `scripts/dev/gotrue-local.sh` na branch `n
 ## Verificações implementadas
 
 - O script aceita somente versões allowlisted e confere SHA-256 dos archives, dos binários extraídos e da árvore de migrações GoTrue (75 arquivos SQL).
-- Antes da extração, lista os membros do tar e rejeita caminhos absolutos ou com `..`, links, tipos diferentes de arquivo regular/diretório e bits especiais. A extração ocorre em staging.
+- Antes da extração, lista os membros do tar e rejeita caminhos absolutos ou com `..`, hard links, tipos não permitidos e bits especiais; permite somente o symlink `gotrue -> auth` do archive GoTrue com SHA pinado. A extração ocorre em staging.
 - As instalações são separadas por versão e digest do archive. `setup` valida o cache existente ou o artefato recém-extraído; `check` e `start` verificam GoTrue e Mailpit; `env` verifica GoTrue antes de executá-lo. A publicação durante `setup` usa lock e validação do destino sem sobrescrever uma instalação existente.
 
 ## Modelo de ameaça e limites

@@ -254,6 +254,24 @@ test('tar validation permits only regular files and directories', (t) => {
   assert.equal(fs.existsSync(`${listing}.verbose`), false, 'successful validation removes its temporary verbose listing');
 });
 
+test('tar validation accepts GoTrue’s gotrue-to-auth alias', (t) => {
+  const root = tempDir(t);
+  const source = path.join(root, 'source');
+  const extraction = path.join(root, 'staging');
+  fs.mkdirSync(source);
+  fs.mkdirSync(extraction);
+  fs.writeFileSync(path.join(source, 'auth'), 'synthetic binary', { mode: 0o700 });
+  fs.symlinkSync('auth', path.join(source, 'gotrue'));
+  const archive = path.join(root, 'gotrue-alias.tar.gz');
+  const listing = path.join(root, 'members.txt');
+  createTarArchive(source, archive, ['auth', 'gotrue']);
+
+  const result = checkTarArchive(archive, 'gz', listing, extraction);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.readlinkSync(path.join(extraction, 'gotrue')), 'auth');
+  assert.equal(fs.readFileSync(path.join(extraction, 'auth'), 'utf8'), 'synthetic binary');
+});
+
 test('tar validation rejects symlink traversal before extraction', (t) => {
   const root = tempDir(t);
   const source = path.join(root, 'source');
@@ -272,7 +290,7 @@ test('tar validation rejects symlink traversal before extraction', (t) => {
 
   const result = checkTarArchive(archive, 'gz', listing, extraction);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /Tipo de membro tar não permitido \(l\)/);
+  assert.match(result.stderr, /Symlink inesperado no tar/);
   assert.equal(fs.readFileSync(outsideFile, 'utf8'), 'must remain untouched');
   assert.deepEqual(fs.readdirSync(extraction), [], 'the archive must not be extracted after validation fails');
 });
