@@ -20,7 +20,7 @@ A checagem acontece antes do uso, não monitora continuamente o processo. Não p
 
 ### Pré-verificação de flags do índice
 
-Antes de registrar o snapshot, verifique que nenhum arquivo rastreado tem flags que possam ocultar mudanças locais. `skip-worktree` (`S`; associação com sparse-checkout não exercitada nesta rodada) e `assume-unchanged` (tag minúscula) podem fazer uma edição no worktree desaparecer de `git status` e `git diff`. A verificação abaixo falha fechada e usa registros NUL para não confundir nomes de arquivo com newline; não imprime caminhos:
+Antes de registrar o snapshot, verifique que nenhum arquivo rastreado tem flags que possam ocultar mudanças locais. `skip-worktree` (`S`; ver cobertura do sparse-checkout cone abaixo) e `assume-unchanged` (tag minúscula) podem fazer uma edição no worktree desaparecer de `git status` e `git diff`. A verificação abaixo falha fechada e usa registros NUL para não confundir nomes de arquivo com newline; não imprime caminhos:
 
 ```python
 import subprocess, sys
@@ -43,4 +43,4 @@ git ls-files --others --exclude-standard -z | LC_ALL=C sort -z | xargs -0 -r sha
 
 `git diff HEAD` inclui alterações staged e unstaged em arquivos rastreados. O último comando lista hashes de conteúdo dos arquivos não rastreados e não ignorados, em ordem estável. Guarde a saída completa: são identificadores separados, não uma atestação assinada de um único artefato. Arquivos ignorados ficam de fora; `sha256sum` não registra modos de execução nem metadados de symlink. Para identidade exata, prefira revisar um commit temporário limpo ou registre também modos e alvos de symlink.
 
-A receita de hashes foi exercitada em repositório Git sintético com alterações staged/unstaged, espaços no nome e nome iniciado por hífen. O preflight foi testado em Git 2.53.0 com `skip-worktree`, `assume-unchanged`, edições ocultas do status/diff e nome contendo newline. Isso testa a identificação do snapshot, não a integração do helper.
+A receita de hashes foi exercitada em repositório Git sintético com alterações staged/unstaged, espaços no nome e nome iniciado por hífen. O preflight foi testado em Git 2.53.0 com `skip-worktree`, `assume-unchanged`, edições ocultas do status/diff, caminho contendo newline e um sparse-checkout em modo cone com arquivo rastreado fora do cone. Nos cenários sintéticos com flags, o preflight recusou o snapshot sem imprimir caminhos. Outras versões e modos de sparse-checkout não foram testados. Isso testa a identificação do snapshot, não a integração do helper.
