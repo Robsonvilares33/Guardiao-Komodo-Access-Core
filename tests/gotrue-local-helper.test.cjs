@@ -36,6 +36,8 @@ function run(t, command, dir, extraEnv = {}) {
 
 const verifyTarFunction = helperSource.match(/^verify_tar_paths\(\) \{[\s\S]*?^\}/m)?.[0];
 assert.ok(verifyTarFunction, 'the helper must validate tar member types before extraction');
+const publishInstallFunction = helperSource.match(/^publish_install\(\) \{[\s\S]*?^\}/m)?.[0];
+assert.ok(publishInstallFunction, 'the helper must validate no-clobber publication results');
 
 function checkTarArchive(archive, format, listing, extractDir) {
   const extract = extractDir
@@ -121,10 +123,73 @@ test('no-clobber publication leaves an existing empty destination untouched', (t
   fs.writeFileSync(path.join(staging, 'auth'), 'staged');
   fs.mkdirSync(target);
   const result = spawnSync('mv', ['-Tn', '--', staging, target], { encoding: 'utf8' });
-  assert.equal(result.status, 0, result.stderr);
+  assert.ok([0, 1].includes(result.status), `expected mv status 0 or 1, got ${result.status}: ${result.stderr}`);
+  if (result.status === 1) assert.match(result.stderr, /not replacing/i);
   assert.equal(fs.existsSync(path.join(staging, 'auth')), true, 'losing staging must remain available for cleanup');
   assert.deepEqual(fs.readdirSync(target), [], 'an empty residual target must not be replaced');
-  assert.ok(helperSource.includes('mv -Tn -- "$payload" "$AUTH_INSTALL"'));
+  assert.match(helperSource, /publish_install "\$payload" "\$AUTH_INSTALL" "GoTrue" verify_auth_install/);
+  assert.match(helperSource, /publish_install "\$payload" "\$MAILPIT_INSTALL" "Mailpit" verify_mailpit_install/);
+});
+
+function runSyntheticPublish(root, payload, target) {
+  const fakeBin = path.join(root, 'fake-bin');
+  fs.mkdirSync(fakeBin);
+  fs.writeFileSync(path.join(fakeBin, 'mv'), '#!/bin/sh\nprintf "mv: not replacing %s\n" "$4" >&2\nexit 1\n', { mode: 0o700 });
+  const script = `set -euo pipefail
+fail() { printf '%s\\n' "$*" >&2; exit 1; }
+path_exists() { [[ -e "$1" || -L "$1" ]]; }
+${publishInstallFunction}
+payload=$1
+target=$2
+verify_winner() { [[ -f "$target/winner" ]]; }
+publish_install "$payload" "$target" synthetic verify_winner
+`;
+  return spawnSync('bash', ['-c', script, 'test', payload, target], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${fakeBin}${path.delimiter}${process.env.PATH}` },
+    timeout: 5_000,
+  });
+}
+
+test('publisher accepts a no-clobber collision only after validating the winner', (t) => {
+  const root = tempDir(t);
+  const payload = path.join(root, 'payload');
+  const target = path.join(root, 'final');
+  fs.mkdirSync(payload);
+  fs.writeFileSync(path.join(payload, 'staged'), 'staged');
+  fs.mkdirSync(target);
+  fs.writeFileSync(path.join(target, 'winner'), 'verified');
+  const result = runSyntheticPublish(root, payload, target);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /not replacing/i);
+  assert.equal(fs.readFileSync(path.join(target, 'winner'), 'utf8'), 'verified');
+  assert.equal(fs.existsSync(path.join(payload, 'staged')), true);
+});
+
+test('publisher rejects an invalid destination after a no-clobber collision', (t) => {
+  const root = tempDir(t);
+  const payload = path.join(root, 'payload');
+  const target = path.join(root, 'final');
+  fs.mkdirSync(payload);
+  fs.writeFileSync(path.join(payload, 'staged'), 'staged');
+  fs.mkdirSync(target);
+  const result = runSyntheticPublish(root, payload, target);
+  assert.equal(result.status, 1);
+  assert.equal(fs.existsSync(path.join(payload, 'staged')), true);
+  assert.equal(fs.readdirSync(target).length, 0);
+});
+
+test('publisher diagnoses mv failure when no destination appears', (t) => {
+  const root = tempDir(t);
+  const payload = path.join(root, 'payload');
+  const target = path.join(root, 'final');
+  fs.mkdirSync(payload);
+  fs.writeFileSync(path.join(payload, 'staged'), 'staged');
+  const result = runSyntheticPublish(root, payload, target);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /mv exit 1/);
+  assert.equal(fs.existsSync(target), false);
+  assert.equal(fs.existsSync(path.join(payload, 'staged')), true);
 });
 
 test('setup lock serializes publishers without nesting staging', (t) => {
