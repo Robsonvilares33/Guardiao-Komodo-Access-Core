@@ -20,11 +20,11 @@ Em Linux/GNU, registre juntos o commit-base, o diff de arquivos rastreados e os 
 
 ```bash
 git rev-parse HEAD
-git diff --binary HEAD | sha256sum
+git diff --binary --no-ext-diff --no-textconv HEAD | sha256sum
 git status --short --untracked-files=all
-git ls-files --others --exclude-standard -z | LC_ALL=C sort -z | xargs -0 -r sha256sum
+git ls-files --others --exclude-standard -z | LC_ALL=C sort -z | xargs -0 -r sha256sum --
 ```
 
 `git diff HEAD` inclui alterações staged e unstaged em arquivos rastreados. O último comando lista hashes de conteúdo dos arquivos não rastreados e não ignorados, em ordem estável. Guarde a saída completa: são identificadores separados, não uma atestação assinada de um único artefato. Arquivos ignorados ficam de fora; `sha256sum` não registra modos de execução nem metadados de symlink. Para identidade exata, prefira revisar um commit temporário limpo ou registre também modos e alvos de symlink.
 
-A receita foi exercitada em um repositório Git sintético com alterações staged/unstaged e nomes de arquivo com espaços; isso não é teste de integração do helper.
+A receita foi exercitada em um repositório Git sintético com alterações staged/unstaged, nomes de arquivo com espaços e nome iniciado por hífen; isso não é teste de integração do helper.
