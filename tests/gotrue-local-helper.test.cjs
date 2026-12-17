@@ -12,6 +12,14 @@ const mailpitArchiveSha = helperSource.match(/^MAILPIT_ARCHIVE_SHA256=([a-f0-9]{
 assert.ok(authArchiveSha, 'GoTrue archive digest must be pinned');
 assert.ok(mailpitArchiveSha, 'Mailpit archive digest must be pinned');
 
+test('helper is one valid script without legacy download paths', () => {
+  assert.equal((helperSource.match(/#!\/usr\/bin\/env bash/g) || []).length, 1);
+  assert.doesNotMatch(helperSource, /releases\/latest/);
+  assert.doesNotMatch(helperSource, /\|\s*tar\b/);
+  const syntax = spawnSync('bash', ['-n', helper], { encoding: 'utf8' });
+  assert.equal(syntax.status, 0, syntax.stderr);
+});
+
 function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kac-gotrue-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
