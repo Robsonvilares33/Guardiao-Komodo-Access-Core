@@ -20,11 +20,11 @@ A checagem acontece antes do uso, não monitora continuamente o processo. Não p
 
 ### Pré-verificação de flags do índice
 
-Antes de registrar o snapshot, verifique que nenhum arquivo rastreado tem flags que possam ocultar mudanças locais. `skip-worktree` (`S`, também usado pelo sparse-checkout) e `assume-unchanged` (tag minúscula) podem fazer uma edição no worktree desaparecer de `git status` e `git diff`. A verificação abaixo falha fechada e usa registros NUL para não confundir nomes de arquivo com newline; não imprime caminhos:
+Antes de registrar o snapshot, verifique que nenhum arquivo rastreado tem flags que possam ocultar mudanças locais. `skip-worktree` (`S`; associação com sparse-checkout não exercitada nesta rodada) e `assume-unchanged` (tag minúscula) podem fazer uma edição no worktree desaparecer de `git status` e `git diff`. A verificação abaixo falha fechada e usa registros NUL para não confundir nomes de arquivo com newline; não imprime caminhos:
 
 ```python
 import subprocess, sys
-records = subprocess.check_output(["git", "ls-files", "-v", "-z"]).split(b"\\0")
+records = subprocess.check_output(["git", "ls-files", "-v", "-z"]).split(b"\0")
 if any(record and (record[:1] == b"S" or record[:1].islower()) for record in records):
     sys.exit("Refusing snapshot: skip-worktree/assume-unchanged flags found; resolve them first")
 print("No skip-worktree/assume-unchanged flags found.")
