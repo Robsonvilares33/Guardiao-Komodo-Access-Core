@@ -1,0 +1,15 @@
+User-agent: *
+Allow: /inicio
+Allow: /precos
+Allow: /termos
+Allow: /privacidade-visitante.html
+Disallow: /app
+Disallow: /index.html
+Disallow: /residencial.html
+Disallow: /auth.html
+Disallow: /login.html
+Disallow: /convite.html
+Disallow: /alpr.html
+Disallow: /api/
+
+Sitemap: https://guardiao-komodo-access-core.vercel.app/sitemap.xml
