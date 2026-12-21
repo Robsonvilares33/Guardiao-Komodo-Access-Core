@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Controle de acesso e portaria com IA | Guardião Komodo Access Core</title>
+<meta name="description" content="Agenda de visitas, QR dinâmico, encomendas, ocorrências com foto e KOMODO AI para condomínios e empresas. Comece grátis, sem trocar o equipamento da portaria.">
+<link rel="canonical" href="https://guardiao-komodo-access-core.vercel.app/inicio">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="pt_BR">
+<meta property="og:site_name" content="Guardião Komodo Access Core">
+<meta property="og:title" content="Controle de acesso e portaria com IA | Guardião Komodo Access Core">
+<meta property="og:description" content="Portaria organizada, com registro de tudo. Agenda de visitas, QR dinâmico, encomendas, ocorrências com foto e KOMODO AI para condomínios e empresas.">
+<meta property="og:url" content="https://guardiao-komodo-access-core.vercel.app/inicio">
+<meta property="og:image" content="https://guardiao-komodo-access-core.vercel.app/assets/icon-512.png">
+<meta name="twitter:card" content="summary">
+<meta name="theme-color" content="#0d0d0d">
+<link rel="icon" href="/assets/favicon-64.png" type="image/png" sizes="64x64">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<style>
+:root{--bg:#0d0d0d;--panel:#141424;--panel2:#1a1a2e;--gold:#c2a057;--gold2:#dfbe76;--text:#f5f1e8;--muted:#b8b2a4;--line:#34364f}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.6}
+a{color:var(--gold2)}
+.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+header{border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(13,13,13,.94)}
+.nav{display:flex;align-items:center;gap:14px;padding:14px 0;flex-wrap:wrap}
+.nav img{width:42px;height:42px}
+.nav .brand{font-weight:700;font-size:1.1rem;margin-right:auto}
+.nav a{text-decoration:none;color:var(--text);margin-left:18px}
+.nav a:hover{color:var(--gold2)}
+.btn{display:inline-block;background:var(--gold);color:#141005;font-weight:700;padding:13px 26px;border-radius:10px;text-decoration:none;border:1px solid var(--gold)}
+.btn:hover{background:var(--gold2)}
+.btn-ghost{background:transparent;color:var(--gold2)}
+.btn-ghost:hover{background:var(--panel2)}
+.hero{padding:72px 0 56px;text-align:center}
+.hero h1{font-size:clamp(2rem,5vw,3.2rem);line-height:1.15;margin-bottom:18px}
+.hero p{font-size:1.15rem;color:var(--muted);max-width:720px;margin:0 auto 30px}
+.hero .cta{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+.trust{margin-top:26px;color:var(--muted);font-size:.95rem}
+section{padding:52px 0}
+h2{font-size:clamp(1.5rem,3vw,2rem);margin-bottom:24px;text-align:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px}
+.card h3{color:var(--gold2);margin-bottom:10px;font-size:1.1rem}
+.card p{color:var(--muted)}
+.prices{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px;align-items:stretch}
+.price{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:28px;display:flex;flex-direction:column}
+.price.featured{border-color:var(--gold)}
+.price .value{font-size:2rem;font-weight:800;margin:10px 0}
+.price .value small{font-size:.95rem;color:var(--muted);font-weight:400}
+.price ul{list-style:none;color:var(--muted);margin:14px 0 24px;flex:1}
+.price li{padding:5px 0}
+.price li::before{content:"✓ ";color:var(--gold)}
+.faq{max-width:760px;margin:0 auto}
+.faq details{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 22px;margin-bottom:12px}
+.faq summary{font-weight:700;cursor:pointer}
+.faq p{color:var(--muted);margin-top:10px}
+footer{border-top:1px solid var(--line);padding:36px 0;color:var(--muted);font-size:.92rem}
+footer .wrap{display:flex;flex-direction:column;gap:8px}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <img src="/assets/brand/guardiao-komodo-logo-128.webp" alt="Guardião Komodo" width="42" height="42">
+    <span class="brand">Guardião Komodo Access Core</span>
+    <nav aria-label="Principal">
+      <a href="#funcoes">Funções</a>
+      <a href="/precos">Preços</a>
+      <a href="/app">Entrar</a>
+    </nav>
+  </div>
+</header>
+<main>
+  <div class="wrap hero">
+    <h1>Portaria organizada, com registro de tudo.</h1>
+    <p>O Access Core controla visitas, encomendas e ocorrências do seu condomínio ou empresa — com QR, foto e inteligência artificial que responde sobre o histórico.</p>
+    <div class="cta">
+      <a class="btn" href="/auth.html">Começar grátis</a>
+      <a class="btn btn-ghost" href="/app">Ver demonstração</a>
+    </div>
+    <p class="trust">Sem instalar equipamento novo · Funciona no celular e no computador · Privacidade do visitante publicada</p>
+  </div>
+
+  <section class="wrap" aria-labelledby="para-quem">
+    <h2 id="para-quem">Para quem é</h2>
+    <div class="grid">
+      <article class="card">
+        <h3>Condomínios</h3>
+        <p>Para quem quer a portaria registrada sem depender de caderno e planilha.</p>
+      </article>
+      <article class="card">
+        <h3>Empresas</h3>
+        <p>Para quem recebe visitas, entregas e prestadores todos os dias.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="wrap" id="funcoes" aria-labelledby="funcoes-titulo">
+    <h2 id="funcoes-titulo">O que ele faz</h2>
+    <div class="grid">
+      <article class="card"><h3>Agenda de visitas</h3><p>Agenda empresarial e residencial, com visitantes salvos e convites.</p></article>
+      <article class="card"><h3>QR dinâmico e pré-cadastro</h3><p>O visitante chega identificado, sem fila na portaria.</p></article>
+      <article class="card"><h3>Encomendas e chaves</h3><p>Registradas, com aviso de chegada para quem vai retirar.</p></article>
+      <article class="card"><h3>Ocorrências com foto</h3><p>Registro com foto e relatório do turno em PDF, pesquisável depois.</p></article>
+      <article class="card"><h3>Placa por câmera</h3><p>Identificação de veículos cadastrados pela placa.</p></article>
+      <article class="card"><h3>KOMODO AI</h3><p>Pergunte sobre o histórico: quem veio, quando, para qual unidade.</p></article>
+      <article class="card"><h3>Aplicativo Android e navegador</h3><p>Funciona no celular e no computador, com verificação em duas etapas para administradores.</p></article>
+    </div>
+  </section>
+
+  <section class="wrap" id="precos" aria-labelledby="precos-titulo">
+    <h2 id="precos-titulo">Preços</h2>
+    <div class="prices">
+      <article class="price">
+        <h3>Free</h3>
+        <p class="value">R$ 0</p>
+        <ul>
+          <li>1 condomínio ou empresa pequeno</li>
+          <li>Funções essenciais da portaria</li>
+        </ul>
+        <a class="btn btn-ghost" href="/auth.html">Começar grátis</a>
+      </article>
+      <article class="price featured">
+        <h3>Essencial</h3>
+        <p class="value">R$ 149<small>/mês</small></p>
+        <ul>
+          <li>Portaria completa</li>
+          <li>QR dinâmico e pré-cadastro</li>
+          <li>Encomendas e chaves</li>
+          <li>Relatórios do turno</li>
+        </ul>
+        <a class="btn" href="mailto:robsonboiling@gmail.com?subject=Access%20Core%20Essencial">Falar com a Guardião Komodo</a>
+      </article>
+      <article class="price">
+        <h3>Profissional</h3>
+        <p class="value">R$ 349<small>/mês</small></p>
+        <ul>
+          <li>Tudo do Essencial</li>
+          <li>KOMODO AI sobre o histórico</li>
+          <li>Placa por câmera</li>
+          <li>Ocorrências avançadas</li>
+          <li>Multiportaria</li>
+        </ul>
+        <a class="btn btn-ghost" href="mailto:robsonboiling@gmail.com?subject=Access%20Core%20Profissional">Falar com a Guardião Komodo</a>
+      </article>
+    </div>
+    <p class="trust" style="text-align:center">Implantação assistida opcional, em taxa única: configuração e treinamento remoto. <a href="/precos">Ver detalhes dos planos</a>.</p>
+  </section>
+
+  <section class="wrap" aria-labelledby="faq-titulo">
+    <h2 id="faq-titulo">Perguntas frequentes</h2>
+    <div class="faq">
+      <details>
+        <summary>Preciso trocar o equipamento da portaria?</summary>
+        <p>Não. O Access Core é software e funciona com o que você já tem.</p>
+      </details>
+      <details>
+        <summary>Vocês fazem monitoramento 24h ou vigilância?</summary>
+        <p>Não. Somos o sistema que organiza e registra a portaria; a equipe continua sendo a do condomínio ou da empresa.</p>
+      </details>
+      <details>
+        <summary>E a privacidade do visitante?</summary>
+        <p>Temos <a href="/privacidade-visitante.html">página pública de privacidade do visitante</a> e controle de acesso com verificação em duas etapas.</p>
+      </details>
+      <details>
+        <summary>Posso testar antes?</summary>
+        <p>Sim, pelo plano Free e pela demonstração.</p>
+      </details>
+    </div>
+  </section>
+</main>
+<footer>
+  <div class="wrap">
+    <p>Guardião Komodo Serviços de Portaria e Vigilância LTDA · CNPJ 42.369.091/0001-87</p>
+    <p>Contato: <a href="mailto:robsonboiling@gmail.com">robsonboiling@gmail.com</a> · <a href="tel:+551925800693">(19) 2580-0693</a></p>
+    <p><a href="/privacidade-visitante.html">Privacidade do visitante</a> · <a href="/termos">Termos</a> · <a href="/precos">Preços</a> · <a href="/app">Entrar no aplicativo</a></p>
+  </div>
+</footer>
+</body>
+</html>
