@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Demonstração | Guardião Komodo Access Core</title>
+<meta name="description" content="Demonstração pública do Access Core com dados fictícios: portaria, visitas, encomendas, ocorrências e KOMODO AI.">
+<meta name="robots" content="noindex">
+<link rel="icon" href="/assets/favicon-64.png" type="image/png" sizes="64x64">
+<style>
+:root{--bg:#0d0d0d;--panel:#141424;--panel2:#1a1a2e;--gold:#c2a057;--gold2:#dfbe76;--text:#f5f1e8;--muted:#b8b2a4;--line:#34364f;--ok:#4ade80}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.6}
+a{color:var(--gold2)}
+.banner{background:var(--gold);color:#141005;font-weight:700;padding:12px 20px;text-align:center}
+.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+header{padding:36px 0 8px;text-align:center}
+header h1{font-size:clamp(1.7rem,4vw,2.6rem);margin-bottom:10px}
+header p{color:var(--muted);max-width:720px;margin:0 auto 14px}
+.prices-line{font-weight:700;color:var(--gold2)}
+main{padding:28px 0 48px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px}
+.card h2{color:var(--gold2);font-size:1.15rem;margin-bottom:12px}
+.card p{color:var(--muted);margin-bottom:12px}
+ul{list-style:none}
+li{padding:10px 0;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
+li:last-child{border-bottom:0}
+button{background:var(--gold);color:#141005;border:1px solid var(--gold);border-radius:9px;padding:9px 16px;font-weight:700;cursor:pointer;font-size:.95rem}
+button:hover{background:var(--gold2)}
+button:disabled{background:var(--panel2);color:var(--ok);border-color:var(--line);cursor:default}
+.btn{display:inline-block;background:var(--gold);color:#141005;font-weight:700;padding:13px 26px;border-radius:10px;text-decoration:none;border:1px solid var(--gold)}
+.btn-ghost{background:transparent;color:var(--gold2)}
+.status{color:var(--ok);font-weight:700}
+label{display:block;color:var(--muted);margin-bottom:6px}
+input{width:100%;padding:11px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:1rem;margin-bottom:10px}
+.feedback{min-height:1.6em;color:var(--gold2);font-weight:600}
+.hidden{display:none}
+.qa{display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+footer{border-top:1px solid var(--line);padding:32px 0;color:var(--muted);font-size:.92rem;text-align:center}
+.cta{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:18px}
+</style>
+</head>
+<body>
+<div class="banner">DEMONSTRAÇÃO — dados fictícios. Todos os nomes, unidades, placas e registros desta página são inventados. Nenhum dado real é acessado e nada é gravado.</div>
+<header class="wrap">
+  <h1>Guardião Komodo · Access Core</h1>
+  <p>Controle de acesso e portaria com IA para condomínios e empresas. É software de registro e organização — sem central de monitoramento, sem vigilância e sem equipe de portaria inclusa.</p>
+  <p class="prices-line">Free R$ 0 · Essencial R$ 149/mês · Profissional R$ 349/mês</p>
+</header>
+<main class="wrap">
+  <section class="grid" aria-label="Demonstração interativa com dados fictícios">
+    <article class="card">
+      <h2>Portaria agora</h2>
+      <p class="status" id="aguardando">● 3 visitas aguardando autorização</p>
+      <ul id="visitas">
+        <li><span>Maria Exemplo — Unidade 302 — 14:10</span><button type="button" class="autorizar">Autorizar</button></li>
+        <li><span>João Fictício — Entrega — Unidade 101 — 14:18</span><button type="button" class="autorizar">Autorizar</button></li>
+        <li><span>Ana Demonstração — Unidade 405 — 14:25</span><button type="button" class="autorizar">Autorizar</button></li>
+      </ul>
+      <p class="feedback" id="feedback-visitas" aria-live="polite"></p>
+    </article>
+
+    <article class="card">
+      <h2>Buscar no histórico</h2>
+      <label for="busca">Nome, unidade ou placa fictícia</label>
+      <input id="busca" type="search" placeholder="Ex.: 302 ou ABC1D23" autocomplete="off">
+      <ul id="historico">
+        <li><span>Unidade 302 — visita de Maria Exemplo ontem às 19:42</span></li>
+        <li><span>Placa ABC1D23 — entrada autorizada hoje às 08:15</span></li>
+        <li><span>Unidade 101 — encomenda aguardando retirada</span></li>
+        <li><span>Unidade 405 — ocorrência registrada no turno da manhã</span></li>
+      </ul>
+      <p class="feedback" id="feedback-busca" aria-live="polite"></p>
+    </article>
+
+    <article class="card">
+      <h2>Encomendas</h2>
+      <p><strong>2 aguardando retirada</strong></p>
+      <ul>
+        <li><span>Unidade 101 — caixa pequena — código de retirada ativo</span></li>
+        <li><span>Unidade 405 — envelope — morador avisado</span></li>
+      </ul>
+      <p><button type="button" id="simular-aviso">Simular aviso ao morador</button></p>
+      <p class="feedback" id="feedback-encomenda" aria-live="polite"></p>
+    </article>
+
+    <article class="card">
+      <h2>KOMODO AI</h2>
+      <p>Pergunte sobre o histórico fictício:</p>
+      <div class="qa">
+        <button type="button" class="pergunta" data-resposta="Maria Exemplo visitou a unidade 302 ontem às 19:42 e aguarda autorização hoje às 14:10.">Quem visitou a unidade 302?</button>
+        <button type="button" class="pergunta" data-resposta="A placa fictícia ABC1D23 entrou hoje às 08:15, com entrada autorizada.">Quando a placa ABC1D23 entrou?</button>
+        <button type="button" class="pergunta" data-resposta="Há 2 encomendas aguardando: unidade 101 (caixa pequena) e unidade 405 (envelope).">Quantas encomendas aguardam retirada?</button>
+      </div>
+      <p class="feedback" id="resposta-ia" aria-live="polite"></p>
+      <p><small>Respostas simuladas da demonstração, a partir dos dados fictícios acima.</small></p>
+    </article>
+
+    <article class="card">
+      <h2>Ocorrência com foto</h2>
+      <p>Registro pesquisável por pessoa, unidade e data, com foto e atualização do turno.</p>
+      <p><button type="button" id="ver-ocorrencia">Ver como funciona</button></p>
+      <p class="feedback hidden" id="detalhe-ocorrencia">Exemplo fictício: “Unidade 405 — portão lateral com ruído, foto anexada, turno da manhã.” Na versão real, a foto fica anexada ao registro e pode ser localizada meses depois.</p>
+    </article>
+
+    <article class="card">
+      <h2>Próximo passo</h2>
+      <p>Comece no plano Free ou veja os planos publicados para implantar no seu condomínio ou empresa.</p>
+      <div class="cta">
+        <a class="btn" href="/auth.html">Começar grátis</a>
+        <a class="btn btn-ghost" href="/precos">Ver planos</a>
+      </div>
+    </article>
+  </section>
+</main>
+<footer>
+  <div class="wrap">
+    <p>Guardião Komodo Serviços de Portaria e Vigilância LTDA · CNPJ 42.369.091/0001-87</p>
+    <p><a href="mailto:robsonboiling@gmail.com">robsonboiling@gmail.com</a> · (19) 2580-0693 · <a href="/inicio">Página inicial</a> · <a href="/termos">Termos</a></p>
+  </div>
+</footer>
+<script src="/demo.js" defer></script>
+</body>
+</html>
