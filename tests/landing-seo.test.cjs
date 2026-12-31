@@ -15,7 +15,7 @@ test('landing: SEO, Open Graph e chamada aprovados (20/12/2026)', () => {
   assert.match(h, /rel="canonical" href="https:\/\/guardiao-komodo-access-core\.vercel\.app\/inicio"/);
   assert.match(h, /Portaria organizada, com registro de tudo\./);
   assert.match(h, /href="\/auth\.html">Começar grátis</);
-  assert.match(h, /href="\/app">Ver demonstração</);
+  assert.match(h, /href="\/demo">Ver demonstração</);
   assert.ok(!/<script/.test(h), 'landing sem script (CSP script-src self)');
 });
 
@@ -52,6 +52,7 @@ test('vercel.json: raiz vai para a landing, app em /app, API intacta', () => {
   assert.equal(rw['/inicio'], '/inicio.html');
   assert.equal(rw['/precos'], '/precos.html');
   assert.equal(rw['/termos'], '/termos.html');
+  assert.equal(rw['/demo'], '/demo.html');
   assert.equal(rw['/app'], '/index.html');
   assert.equal(rw['/api/:path*'], '/api/[...route]?route=:path*');
   const csp = v.headers[0].headers.find((h) => h.key === 'Content-Security-Policy');

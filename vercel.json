@@ -85,6 +85,10 @@
       "destination": "/precos.html"
     },
     {
+      "source": "/demo",
+      "destination": "/demo.html"
+    },
+    {
       "source": "/termos",
       "destination": "/termos.html"
     },
